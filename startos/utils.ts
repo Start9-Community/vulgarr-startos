@@ -66,3 +66,12 @@ export const setupCommand = (
   'startos_setup.py',
   command,
 ]
+
+// Companion watcher: same entrypoint, so sidecars and state stay owned by
+// Vulgarr's user. Never writes app.db.
+export const cleanSubsCommand = (
+  mode?: '--once' | '--backfill',
+): [string, ...string[]] =>
+  mode
+    ? ['/entrypoint.sh', 'python', '/app/clean_subs.py', mode]
+    : ['/entrypoint.sh', 'python', '/app/clean_subs.py']

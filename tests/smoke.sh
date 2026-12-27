@@ -102,6 +102,13 @@ docker run -d --name vulgarr-smoke --network $net -p 127.0.0.1:8000:8000 \
   -v vulgarr-smoke:/data -v "$work/media:/mnt/volumes/Media" "$image" >/dev/null
 url=http://127.0.0.1:8000
 curl -fsS --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null $url/static/favicon.svg
+# Same companion watcher startos/main.ts starts after the web UI is up.
+docker exec -d vulgarr-smoke /entrypoint.sh python /app/clean_subs.py
+for _ in $(seq 1 30); do
+  docker exec vulgarr-smoke test -f /data/clean_subs/heartbeat && break
+  sleep 1
+done
+docker exec vulgarr-smoke test -f /data/clean_subs/heartbeat || fail "clean subtitle watcher did not start"
 status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 same "settings without a password" "$(status $url/settings)" 401
 same "setup wizard without a password" "$(status $url/setup)" 401
@@ -129,6 +136,15 @@ check_clip() {
   same "$1: default track" "$(ffprobe -v error -select_streams a -show_entries stream_disposition=default -of json "$clip" | jq -r '[.streams[].disposition.default] | join(" ")')" "1 0"
   same "$1: original audio untouched" "$(ffmpeg -v error -i "$clip" -map 0:a:0 -c copy -f md5 -)" "$original_audio"
   same "$1: file owner" "$(stat -c %u "$clip")" 1000
+  local sidecar="${clip%.mkv}.Clean.vol.srt"
+  for _ in $(seq 1 20); do
+    [ -f "$sidecar" ] && break
+    sleep 1
+  done
+  [ -f "$sidecar" ] || fail "$1: clean subtitle sidecar missing"
+  same "$1: sidecar owner" "$(stat -c %u "$sidecar")" 1000
+  grep -qiE 'great scott|great scot' "$sidecar" && fail "$1: sidecar still has the listed phrase"
+  grep -q '\*' "$sidecar" || fail "$1: sidecar was not censored"
   local muted
   muted=$(python3 "$here/muted.py" "$clip")
   echo "$1: muted $muted (line 2 runs 20.0 to $line2_end)"

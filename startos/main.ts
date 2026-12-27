@@ -11,6 +11,7 @@ import {
   AppId,
   apps,
   ArrId,
+  cleanSubsCommand,
   dataMounts,
   filebrowserMountpoint,
   nextexplorerMountpoint,
@@ -175,6 +176,39 @@ export const main = sdk.setupMain(async ({ effects }) => {
           ),
       },
       requires: ['configure'],
+    })
+    .addDaemon('clean-subs', {
+      subcontainer,
+      exec: {
+        command: cleanSubsCommand(),
+        env: {
+          ...env,
+          CLEAN_SUBS_ENABLED: store.cleanSubsEnabled ? 'true' : 'false',
+          CLEAN_SUBS_TITLE: store.cleanSubsTitle ?? '',
+          CLEAN_SUBS_LANGUAGE: store.cleanSubsLanguage ?? '',
+          CLEAN_SUBS_CENSOR_STYLE: store.cleanSubsCensorStyle,
+          CLEAN_SUBS_JELLYFIN_URL: store.jellyfinUrl ?? '',
+          CLEAN_SUBS_JELLYFIN_API_KEY: store.jellyfinApiKey ?? '',
+        },
+      },
+      ready: {
+        display: i18n('Clean Subtitles'),
+        gracePeriod: 30_000,
+        fn: () =>
+          sdk.healthCheck.runHealthScript(
+            [
+              'python',
+              '-c',
+              'import os,sys,time; p="/data/clean_subs/heartbeat"; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p)<60 else 1)',
+            ],
+            subcontainer,
+            {
+              errorMessage: i18n('The clean subtitle watcher is not running'),
+              message: () => i18n('Clean subtitle files are being written'),
+            },
+          ),
+      },
+      requires: ['primary'],
     })
     .addHealthCheck('shared-volumes', () =>
       granted.length
