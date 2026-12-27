@@ -144,6 +144,7 @@ check_clip() {
   done
   [ -f "$sidecar" ] || fail "$1: clean subtitle sidecar missing"
   same "$1: sidecar owner" "$(stat -c %u "$sidecar")" 1000
+  same "$1: sidecar mode" "$(stat -c %a "$sidecar")" 644
   grep -qiE 'great scott|great scot' "$sidecar" && fail "$1: sidecar still has the listed phrase"
   grep -q '\*' "$sidecar" || fail "$1: sidecar was not censored"
   local muted

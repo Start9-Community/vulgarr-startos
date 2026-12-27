@@ -273,6 +273,7 @@ class SourceAndStateTests(unittest.TestCase):
         dest = self.media / "Sample.Clean.vol.srt"
         clean_subs.atomic_write(dest, "1\n00:00:01,000 --> 00:00:02,000\nHi\n")
         self.assertTrue(dest.is_file())
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o644)
         leftovers = list(self.media.glob("*.tmp"))
         self.assertEqual(leftovers, [])
 
