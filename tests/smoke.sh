@@ -103,7 +103,8 @@ docker run -d --name vulgarr-smoke --network $net -p 127.0.0.1:8000:8000 \
 url=http://127.0.0.1:8000
 curl -fsS --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null $url/static/favicon.svg
 # Same companion watcher startos/main.ts starts after the web UI is up.
-docker exec -d vulgarr-smoke /entrypoint.sh python /app/clean_subs.py
+# Run as uid 1000; /entrypoint.sh would chown /data under the live server.
+docker exec -d -u 1000:1000 vulgarr-smoke python /app/clean_subs.py
 for _ in $(seq 1 30); do
   docker exec vulgarr-smoke test -f /data/clean_subs/heartbeat && break
   sleep 1

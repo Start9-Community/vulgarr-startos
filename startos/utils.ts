@@ -67,11 +67,12 @@ export const setupCommand = (
   command,
 ]
 
-// Companion watcher: same entrypoint, so sidecars and state stay owned by
-// Vulgarr's user. Never writes app.db.
+// Companion watcher. Do not run this through /entrypoint.sh: that script
+// chowns /data, and doing so while Vulgarr is already running can lock the
+// database. Start the daemon as uid 1000 instead.
 export const cleanSubsCommand = (
   mode?: '--once' | '--backfill',
 ): [string, ...string[]] =>
   mode
-    ? ['/entrypoint.sh', 'python', '/app/clean_subs.py', mode]
-    : ['/entrypoint.sh', 'python', '/app/clean_subs.py']
+    ? ['python', '/app/clean_subs.py', mode]
+    : ['python', '/app/clean_subs.py']

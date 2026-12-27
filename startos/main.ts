@@ -181,6 +181,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       subcontainer,
       exec: {
         command: cleanSubsCommand(),
+        user: '1000:1000',
         env: {
           ...env,
           CLEAN_SUBS_ENABLED: store.cleanSubsEnabled ? 'true' : 'false',

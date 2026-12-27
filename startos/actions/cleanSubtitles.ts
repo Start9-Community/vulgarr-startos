@@ -133,12 +133,14 @@ export const backfillCleanSubtitles = sdk.Action.withoutInput(
       async (sub) => {
         await sub.execFail(
           [
-            '/entrypoint.sh',
             'python',
             '-c',
             'from pathlib import Path; p=Path("/data/clean_subs"); p.mkdir(parents=True, exist_ok=True); (p/"backfill").write_text("1")',
           ],
-          { env: { PUID: '1000', PGID: '1000', TZ: 'Etc/UTC' } },
+          {
+            user: '1000:1000',
+            env: { PUID: '1000', PGID: '1000', TZ: 'Etc/UTC' },
+          },
         )
       },
     )
