@@ -66,3 +66,13 @@ export const setupCommand = (
   'startos_setup.py',
   command,
 ]
+
+// Companion watcher. Do not run this through /entrypoint.sh: that script
+// chowns /data, and doing so while Vulgarr is already running can lock the
+// database. Start the daemon as uid 1000 instead.
+export const cleanSubsCommand = (
+  mode?: '--once' | '--backfill',
+): [string, ...string[]] =>
+  mode
+    ? ['python', '/app/clean_subs.py', mode]
+    : ['python', '/app/clean_subs.py']

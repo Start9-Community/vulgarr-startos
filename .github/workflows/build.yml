@@ -27,6 +27,16 @@ jobs:
       # each build gets a throwaway key.
       DEV_KEY: ${{ secrets.DEV_KEY }}
 
+  watcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run clean-subtitle unit tests
+        run: python3 -m unittest discover -s tests/clean_subs -v
+
   image:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -40,6 +50,8 @@ jobs:
           node-version: 24
       - name: Build the image
         run: docker build -t vulgarr-startos .
+      - name: Run clean-subtitle unit tests
+        run: python3 -m unittest discover -s tests/clean_subs -v
       - name: Run Vulgarr's own tests with the patches applied
         run: |
           version=$(sed -n 's/^FROM .*vulgarr:\([0-9.]*\)@.*/\1/p' Dockerfile)

@@ -12,6 +12,7 @@ RUN set -e; for p in /patches/*.patch; do \
 FROM upstream
 COPY --from=patched /app/app /app/app
 COPY image/startos_setup.py /app/startos_setup.py
+COPY image/clean_subs.py /app/clean_subs.py
 # SPF_MEDIA_ROOT only shapes the folder names under /data/backups. The two
 # language variables are explained in patches/0001-clean-track-language.patch.
 ENV SPF_MEDIA_ROOT=/mnt \

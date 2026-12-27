@@ -9,6 +9,7 @@
 - The Vulgarr web interface, behind a sign-in that is set up for you.
 - Radarr and Sonarr on this server connected for you, with their addresses and API keys kept up to date.
 - An audio filter that adds a second audio track, named **Clean**, with the lines or words that match your word list muted. The original audio track is left as it is and stays the default.
+- After that Clean track is added, a censored subtitle file is written next to the movie or episode, named like `Movie.Clean.vol.srt`, using the same word list.
 - A video filter that finds nudity and explicit scenes and writes a separate **Vulgarr Edit** copy with them blurred.
 - Vulgarr's settings, word list and history in StartOS backups. Your movies and shows are backed up with the storage that holds them.
 
@@ -35,7 +36,7 @@ The video filter needs no subtitles and never changes the original file. Its **V
 7. Open **Settings** and choose how much is muted, whether you review scenes before they are blurred, and how long originals are kept, **before** the first sync. See [How much is muted](#how-much-is-muted), [Blurring scenes](#blurring-scenes) and [Originals and disk space](#originals-and-disk-space). Select **Save settings**.
 8. Still in **Settings**, select **Sync from Sonarr/Radarr**. Your library appears under **Movies** and **TV shows**. Syncing changes no files.
 9. Open one title and select **Process Audio**, **Process Video** or **Process Both**. **Activity** shows its progress.
-10. Scan your library in your media player, or wait for its next scheduled scan, so it picks up the result.
+10. Scan your library in your media player, or wait for its next scheduled scan, so it picks up the result, including the Clean subtitle file.
 
 ## Using Vulgarr
 
@@ -74,7 +75,7 @@ Scanning and blurring both take a lot of processor time.
 
 ### Playing the results
 
-In Plex, Jellyfin or another player, choose **Clean** from the audio track menu. A **Vulgarr Edit** appears as a separate file or version of the title.
+In Plex, Jellyfin or another player, choose **Clean** from the audio track menu. A **Vulgarr Edit** appears as a separate file or version of the title. The matching Clean subtitle appears as an extra subtitle track named from the Clean track title and language, usually **Clean** and **Volapük**.
 
 **To have a Jellyfin profile play the Clean track automatically**, use the track's language. Vulgarr labels it Volapük, a constructed language that movies and shows almost never use, so choosing that language only ever matches the Clean track. Sign in to Jellyfin's web page as that profile, open **Settings → Playback**, and:
 
@@ -107,6 +108,7 @@ These originals are left out of StartOS backups.
 
 - **Reset Admin Password** generates a new password. The old one stops working.
 - **Media Storage** and **Connect Apps** can be run again whenever you add or drop storage or an app.
+- **Clean Subtitles** turns the sidecar files on or off, changes their filename and censoring style, and can point at Jellyfin so the library refreshes after a file is written. Titles processed before this package wrote sidecars need **Backfill Clean Subtitles**.
 - To use Bazarr, choose it in **Connect Apps**, then copy its API key from Bazarr's **Settings → General** into Vulgarr's **Settings → Integrations**.
 - Any action that restarts Vulgarr, and stopping or backing it up, interrupts a title being processed. Wait until **Activity** is empty.
 - Sign-in, the Radarr and Sonarr connections and the webhook token are managed by StartOS: changing them in Vulgarr's settings is undone on the next restart. If you turn the login off there, Vulgarr is open to anyone who can reach it until then.
