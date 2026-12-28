@@ -654,6 +654,7 @@ def poll(config: Config, rebuild: bool = False) -> int:
                     LOG.exception("Failed to write %s", dest)
                     _retry_at[tid] = time.monotonic() + RETRY_SECONDS
                     continue
+                _retry_at.pop(tid, None)
                 state["titles"][tid] = {"key": key, "generated": generated}
                 wrote += generated
         if json.dumps(state, sort_keys=True) != before:

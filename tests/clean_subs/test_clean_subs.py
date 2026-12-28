@@ -374,6 +374,17 @@ class SourceAndStateTests(unittest.TestCase):
         self.assertEqual(clean_subs.poll(self.config), 1)
         self.assertTrue((self.media / "Sample.Clean.vol.srt").is_file())
 
+    def test_completed_rebuild_clears_previous_failure_delay(self):
+        (self.media / "Sample.en.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+        clean_subs.poll(self.config)
+        self.add_title()
+        with mock.patch.object(clean_subs.time, "monotonic", return_value=1000):
+            with mock.patch.object(clean_subs, "process_title", side_effect=PermissionError):
+                self.assertEqual(clean_subs.poll(self.config), 0)
+            self.assertEqual(clean_subs.poll(self.config, rebuild=True), 1)
+            (self.media / "Sample.Clean.vol.srt").unlink()
+            self.assertEqual(clean_subs.poll(self.config), 1)
+
     def test_failed_extraction_is_not_taken_for_missing_subtitles(self):
         clean_subs.poll(self.config)
         self.add_title()
