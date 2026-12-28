@@ -5,7 +5,7 @@ export const manifest = setupManifest({
   id: 'vulgarr',
   title: 'Vulgarr',
   license: 'GPL-3.0',
-  packageRepo: 'https://github.com/jakemparker/vulgarr-startos',
+  packageRepo: 'https://github.com/Start9-Community/vulgarr-startos',
   upstreamRepo: 'https://github.com/dpresti/vulgarr',
   marketingUrl: 'https://github.com/dpresti/vulgarr',
   donationUrl: null,
@@ -17,6 +17,7 @@ export const manifest = setupManifest({
       source: { dockerBuild: {} },
       // Upstream publishes no ARM image.
       arch: ['x86_64'],
+      emulateMissing: false,
     },
   },
 })

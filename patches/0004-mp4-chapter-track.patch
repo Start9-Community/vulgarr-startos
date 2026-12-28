@@ -12,8 +12,11 @@ count only non-data streams in verify_output, and check that the chapter
 count is unchanged. Genuine missing or extra video, audio, subtitle and
 attachment streams still fail verification.
 
-Retire this patch when upstream's verify_output ignores chapter tracks and
-the remux does not duplicate them.
+The video filter (app/mux/scene_blur.py) maps data streams and counts them the
+same way, and gets the same change.
+
+Retire this patch when upstream's output checks ignore chapter tracks and
+neither filter duplicates them.
 
 diff --git a/app/mux/remux.py b/app/mux/remux.py
 index e8f8e50..1ed6d5d 100644
@@ -85,3 +88,35 @@ index e8f8e50..1ed6d5d 100644
      orig_duration = float(original_probe["format"].get("duration", 0))
      new_duration = float(new_probe["format"].get("duration", 0))
      if orig_duration and abs(orig_duration - new_duration) > 2.0:
+diff --git a/app/mux/scene_blur.py b/app/mux/scene_blur.py
+index 6dd6cd7..60d47b8 100644
+--- a/app/mux/scene_blur.py
++++ b/app/mux/scene_blur.py
+@@ -63,6 +63,7 @@ from typing import Callable
+ from app.audio.mute import MuteInterval, _MAX_TERMS_PER_STAGE
+ from app.common.intervals import merge_intervals
+ from app.mux.remux import (
++    _counted_streams,
+     ProgressCallback,
+     RemuxError,
+     StageCallback,
+@@ -1724,7 +1725,7 @@ async def _mux_final_output(
+     # Subtitles/chapters/metadata always come from the original (index 1) --
+     # the concatenated .mkv video (index 0) and audio (index 2, if present)
+     # carry only their own stream types.
+-    map_args += ["-map", "1:s?", "-map", "1:d?", "-map", "1:t?"]
++    map_args += ["-map", "1:s?", "-map", "1:t?"]
+ 
+     cmd = [ffmpeg_bin, "-y", "-nostdin", "-loglevel", "error"]
+     for inp in inputs:
+@@ -1761,8 +1762,8 @@ async def verify_blurred_output(
+     stream count as the source, not a modified one."""
+     new_probe = await probe(ffprobe_bin, tmp_path)
+ 
+-    expected_streams = len(original_probe["streams"])
+-    actual_streams = len(new_probe["streams"])
++    expected_streams = len(_counted_streams(original_probe))
++    actual_streams = len(_counted_streams(new_probe))
+     if actual_streams != expected_streams:
+         raise RemuxError(f"Stream count mismatch for {tmp_path}: expected {expected_streams}, got {actual_streams}")
+ 

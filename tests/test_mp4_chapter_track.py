@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from app.domain import Severity
-from app.mux import remux
+from app.mux import remux, scene_blur
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -238,3 +238,33 @@ def test_mp4_with_chapters_remuxes_and_keeps_them(tmp_path):
     assert len(data_streams) == 1
     audio = [s for s in output["streams"] if s.get("codec_type") == "audio"]
     assert len(audio) == 2
+
+
+def test_video_filter_output_keeps_chapters_and_passes_its_check(tmp_path):
+    source = tmp_path / "movie.mp4"
+    _write_chaptered_mp4(source)
+    video = tmp_path / "video.mkv"
+    _run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-map", "0:v", "-map_chapters", "-1", "-c", "copy", str(video)])
+    out = tmp_path / "edit.mp4"
+
+    async def build_and_check():
+        original = await remux.probe("ffprobe", source)
+        await scene_blur._mux_final_output(
+            ffmpeg_bin="ffmpeg",
+            video_path=source,
+            concatenated_video_path=video,
+            concatenated_audio_path=None,
+            audio_streams=remux._audio_streams(original),
+            out_path=out,
+            timeout=60,
+        )
+        await scene_blur.verify_blurred_output(
+            ffmpeg_bin="ffmpeg",
+            ffprobe_bin="ffprobe",
+            original_probe=original,
+            tmp_path=out,
+            blurred_windows=[],
+        )
+
+    asyncio.run(build_and_check())
+    assert len(_probe(out)["chapters"]) == 2

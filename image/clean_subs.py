@@ -1,11 +1,7 @@
 """Write a censored .srt sidecar after Vulgarr finishes a Clean audio track.
 
 Polls Vulgarr's SQLite database read-only. Never writes app.db. State lives in
-/data/clean_subs/. Run through /entrypoint.sh so files belong to Vulgarr's user.
-
-  (no args)     watch until stopped
-  --once        one poll, then exit
-  --backfill    rewrite sidecars for every title that already has a Clean track
+/data/clean_subs/. Matching mirrors app/subtitles/matcher.py.
 """
 
 from __future__ import annotations
@@ -18,7 +14,6 @@ import re
 import sqlite3
 import string
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.error
@@ -33,9 +28,8 @@ DB_PATH = Path(os.environ.get("CLEAN_SUBS_DB", str(DATA_DIR / "app.db")))
 STATE_DIR = Path(os.environ.get("CLEAN_SUBS_STATE_DIR", str(DATA_DIR / "clean_subs")))
 EMBEDDED_DIR = Path(os.environ.get("CLEAN_SUBS_EMBEDDED", str(DATA_DIR / "embedded_subs")))
 POLL_SECONDS = float(os.environ.get("CLEAN_SUBS_POLL", "8"))
-HEARTBEAT = STATE_DIR / "heartbeat"
 STATE_FILE = STATE_DIR / "state.json"
-BACKFILL_FLAG = STATE_DIR / "backfill"
+REBUILD_FLAG = STATE_DIR / "rebuild"
 
 # Same kept-cue window Vulgarr uses when deciding a line was left audible.
 KEPT_CUE_TIME_TOLERANCE_SECONDS = 2.0
@@ -52,7 +46,6 @@ _TIMESTAMP_RE = re.compile(
     r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})"
 )
 _TAG_RE = re.compile(r"<[^>]+>|\{[^}]+\}")
-_CLEAN_SIDECAR_RE = re.compile(r"\.clean\.[^.]+\.srt$", re.IGNORECASE)
 _TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
 _IMAGE_CODECS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
 _LANG_ALIASES = {"en": ["en", "eng"], "eng": ["en", "eng"]}
@@ -78,22 +71,12 @@ class SrtCue:
 
 @dataclass
 class Config:
-    enabled: bool = True
-    title: str | None = None
-    language: str | None = None
     censor_style: str = "length"
     jellyfin_url: str | None = None
     jellyfin_api_key: str | None = None
-    backfill: bool = False
 
 
 def env_config() -> Config:
-    def flag(name: str, default: bool) -> bool:
-        raw = os.environ.get(name)
-        if raw is None or raw == "":
-            return default
-        return raw.strip().lower() in {"1", "true", "yes", "on"}
-
     def opt(name: str) -> str | None:
         raw = (os.environ.get(name) or "").strip()
         return raw or None
@@ -102,13 +85,9 @@ def env_config() -> Config:
     if style not in {"asterisks", "length", "muted"}:
         style = "length"
     return Config(
-        enabled=flag("CLEAN_SUBS_ENABLED", True),
-        title=opt("CLEAN_SUBS_TITLE"),
-        language=opt("CLEAN_SUBS_LANGUAGE"),
         censor_style=style,
         jellyfin_url=opt("CLEAN_SUBS_JELLYFIN_URL"),
         jellyfin_api_key=opt("CLEAN_SUBS_JELLYFIN_API_KEY"),
-        backfill=flag("CLEAN_SUBS_BACKFILL", False),
     )
 
 
@@ -335,11 +314,6 @@ def censor_srt(
     return render_srt(out)
 
 
-def is_clean_sidecar(path: Path) -> bool:
-    name = path.name.lower()
-    return ".clean." in name and name.endswith(".srt")
-
-
 def sidecar_path(video_path: Path, title: str, language: str) -> Path:
     safe_title = _SAFE_TOKEN.sub("", title) or "Clean"
     safe_lang = _SAFE_TOKEN.sub("", language) or "vol"
@@ -358,7 +332,7 @@ def find_sidecar_subtitle(video_path: Path, language: str) -> Path | None:
     lower_index = {
         p.name.lower(): p
         for p in directory.glob("*.srt")
-        if p.name.lower().startswith(stem_lower) and not is_clean_sidecar(p)
+        if p.name.lower().startswith(stem_lower)
     }
     langs = _lang_candidates(language)
     candidates: list[str] = []
@@ -459,10 +433,11 @@ def resolve_subtitle_source(
     subtitle_path: str | None,
     language: str,
     work_dir: Path,
+    dest: Path,
 ) -> Path | None:
     if subtitle_path:
         candidate = Path(subtitle_path)
-        if candidate.is_file() and not is_clean_sidecar(candidate):
+        if candidate.is_file() and candidate != dest:
             return candidate
     sidecar = find_sidecar_subtitle(video_path, language)
     if sidecar is not None:
@@ -587,7 +562,7 @@ def refresh_jellyfin(config: Config) -> None:
         url,
         data=b"",
         method="POST",
-        headers={"X-Emby-Token": config.jellyfin_api_key},
+        headers={"Authorization": f'MediaBrowser Token="{config.jellyfin_api_key}"'},
     )
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
@@ -596,41 +571,34 @@ def refresh_jellyfin(config: Config) -> None:
         LOG.warning("Jellyfin library refresh failed: %s", exc)
 
 
+def output_path(row: sqlite3.Row, settings: dict) -> Path:
+    return sidecar_path(
+        Path(row["video_path"]),
+        str(settings["clean_track_title"] or "Clean"),
+        str(settings["clean_track_language"] or "vol"),
+    )
+
+
 def process_title(
     conn: sqlite3.Connection,
     row: sqlite3.Row,
     config: Config,
     settings: dict,
     work_dir: Path,
-) -> Path | None:
-    video_path = Path(row["video_path"])
-    if not video_path.is_file():
-        LOG.warning("Video missing for title %s: %s", row["id"], video_path)
-        return None
-    language = (
-        row["subtitle_language"]
-        or settings.get("default_subtitle_language")
-        or "en"
-    )
+    dest: Path,
+) -> bool:
+    language = row["subtitle_language"] or settings["default_subtitle_language"] or "en"
     source = resolve_subtitle_source(
-        video_path, row["subtitle_path"], str(language), work_dir
+        Path(row["video_path"]), row["subtitle_path"], str(language), work_dir, dest
     )
     if source is None:
-        LOG.warning(
-            "No subtitle source for title %s (%s); skipping clean sidecar",
-            row["id"],
-            video_path,
-        )
-        return None
-    title = config.title or settings.get("clean_track_title") or "Clean"
-    lang_tag = config.language or settings.get("clean_track_language") or "vol"
-    dest = sidecar_path(video_path, str(title), str(lang_tag))
+        LOG.warning("No text subtitles found for %s", row["video_path"])
+        return False
     matcher = Matcher(load_terms(conn, most_inclusive_severity(row["severity_levels"])))
     kept = load_kept(conn, int(row["id"]))
-    censored = censor_srt(read_text(source), matcher, kept, config.censor_style)
-    atomic_write(dest, censored)
+    atomic_write(dest, censor_srt(read_text(source), matcher, kept, config.censor_style))
     LOG.info("Wrote clean subtitle %s from %s", dest, source)
-    return dest
+    return True
 
 
 def done_titles(conn: sqlite3.Connection) -> list[sqlite3.Row]:
@@ -646,11 +614,8 @@ def done_titles(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def poll(config: Config, backfill: bool = False) -> int:
+def poll(config: Config, rebuild: bool = False) -> int:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    HEARTBEAT.write_text(str(time.time()), encoding="utf-8")
-    if not config.enabled and not backfill:
-        return 0
     if not DB_PATH.exists():
         LOG.info("Database not ready: %s", DB_PATH)
         return 0
@@ -666,73 +631,37 @@ def poll(config: Config, backfill: bool = False) -> int:
             ),
         }
         state = load_state()
-        titles = done_titles(conn)
-        if not state["initialized"] and not backfill:
-            for row in titles:
-                dest = sidecar_path(
-                    Path(row["video_path"]),
-                    str(config.title or settings["clean_track_title"] or "Clean"),
-                    str(config.language or settings["clean_track_language"] or "vol"),
-                )
-                state["titles"][str(row["id"])] = {
-                    "key": title_key(row),
-                    "generated": dest.is_file(),
-                    "output": str(dest),
-                }
-            state["initialized"] = True
-            save_state(state)
-            LOG.info(
-                "Clean subtitle watcher ready; %s title(s) already processed",
-                len(titles),
-            )
-            return 0
+        before = json.dumps(state, sort_keys=True)
+        first_run = not state["initialized"] and not rebuild
+        state["initialized"] = True
 
         with tempfile.TemporaryDirectory(prefix="clean-subs-") as tmp:
-            work_dir = Path(tmp)
-            for row in titles:
+            for row in done_titles(conn):
                 tid = str(row["id"])
                 key = title_key(row)
+                dest = output_path(row, settings)
                 previous = state["titles"].get(tid) or {}
-                dest = sidecar_path(
-                    Path(row["video_path"]),
-                    str(config.title or settings["clean_track_title"] or "Clean"),
-                    str(config.language or settings["clean_track_language"] or "vol"),
-                )
-                key_changed = previous.get("key") != key
-                missing = not dest.is_file()
-                new_title = tid not in state["titles"]
-                should = (
-                    backfill
-                    or key_changed
-                    or new_title
-                    or (previous.get("generated") and missing)
-                )
-                if not should:
+                if first_run:
+                    state["titles"][tid] = {"key": key, "generated": dest.is_file()}
                     continue
-                if dest.is_file() and not backfill and not key_changed:
-                    # Leave a sidecar that is already there unless this title
-                    # was reprocessed or the user asked for a backfill.
-                    state["titles"][tid] = {
-                        "key": key,
-                        "generated": bool(previous.get("generated")),
-                        "output": str(dest),
-                    }
+                removed = previous.get("generated") and not dest.is_file()
+                if not (rebuild or previous.get("key") != key or removed):
+                    continue
+                # Its storage may be offline; the next poll looks again.
+                if not Path(row["video_path"]).is_file():
                     continue
                 try:
-                    written = process_title(conn, row, config, settings, work_dir)
+                    generated = process_title(
+                        conn, row, config, settings, Path(tmp), dest
+                    )
                 except Exception:
-                    LOG.exception("Failed to write clean subtitle for title %s", tid)
-                    continue
-                if written is None:
-                    continue
-                state["titles"][tid] = {
-                    "key": key,
-                    "generated": True,
-                    "output": str(written),
-                }
-                wrote += 1
-        state["initialized"] = True
-        save_state(state)
+                    LOG.exception("Failed to write %s", dest)
+                    generated = False
+                # A failure is recorded too, or every poll would repeat it.
+                state["titles"][tid] = {"key": key, "generated": generated}
+                wrote += generated
+        if json.dumps(state, sort_keys=True) != before:
+            save_state(state)
     finally:
         conn.close()
     if wrote:
@@ -740,44 +669,23 @@ def poll(config: Config, backfill: bool = False) -> int:
     return wrote
 
 
-def watch_loop(config: Config) -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s clean_subs %(levelname)s %(message)s",
-    )
-    LOG.info("Starting clean subtitle watcher")
-    pending_backfill = config.backfill or BACKFILL_FLAG.exists()
-    while True:
-        try:
-            if BACKFILL_FLAG.exists():
-                pending_backfill = True
-            poll(config, backfill=pending_backfill)
-            if pending_backfill:
-                pending_backfill = False
-                try:
-                    BACKFILL_FLAG.unlink()
-                except OSError:
-                    pass
-        except Exception:
-            LOG.exception("Clean subtitle poll failed")
-        time.sleep(POLL_SECONDS)
-
-
-def main(argv: list[str]) -> int:
+def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s clean_subs %(levelname)s %(message)s",
     )
     config = env_config()
-    if "--backfill" in argv:
-        poll(config, backfill=True)
-        return 0
-    if "--once" in argv:
-        poll(config, backfill=config.backfill)
-        return 0
-    watch_loop(config)
-    return 0
+    LOG.info("Watching for finished Clean tracks")
+    while True:
+        try:
+            rebuild = REBUILD_FLAG.exists()
+            poll(config, rebuild=rebuild)
+            if rebuild:
+                REBUILD_FLAG.unlink(missing_ok=True)
+        except Exception:
+            LOG.exception("Clean subtitle poll failed")
+        time.sleep(POLL_SECONDS)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    main()

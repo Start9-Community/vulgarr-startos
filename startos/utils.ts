@@ -4,6 +4,10 @@ import {
   uiPort as bazarrPort,
 } from 'bazarr-startos/startos/utils'
 import {
+  uiHostId as jellyfinHostId,
+  uiPort as jellyfinPort,
+} from 'jellyfin-startos/startos/utils'
+import {
   uiHostId as radarrHostId,
   uiPort as radarrPort,
 } from 'radarr-startos/startos/utils'
@@ -18,24 +22,23 @@ import { sdk } from './sdk'
 export const uiPort = 8000
 export const uiHostId = 'ui-multi'
 export const adminUsername = 'admin'
-// Shared media paths must match Radarr, Sonarr, Bazarr and Jellyfin.
+// Media paths must match Radarr, Sonarr, Bazarr and Jellyfin.
 export const filebrowserMountpoint = '/mnt/filebrowser'
 export const nextexplorerMountpoint = '/mnt/nextexplorer'
-// Every granted shared volume is mounted here under its name, the path Radarr
-// and Sonarr mount it at and report their files by.
 export const sharedVolumePath = (name: string) => `/mnt/volumes/${name}`
 
 export const apps = {
   radarr: { title: 'Radarr', hostId: radarrHostId, port: radarrPort },
   sonarr: { title: 'Sonarr', hostId: sonarrHostId, port: sonarrPort },
   bazarr: { title: 'Bazarr', hostId: bazarrHostId, port: bazarrPort },
+  jellyfin: { title: 'Jellyfin', hostId: jellyfinHostId, port: jellyfinPort },
 } as const
 
 export type AppId = keyof typeof apps
 // The apps that publish their API key on a `public` volume. Bazarr does not.
-export type ArrId = 'radarr' | 'sonarr'
+export type KeyedAppId = Exclude<AppId, 'bazarr'>
 
-export const publicMountpoint = (id: ArrId) => `/mnt/${id}`
+export const publicMountpoint = (id: KeyedAppId) => `/mnt/${id}`
 
 // A grant counts even when its volume is unavailable.
 export const hasMediaStorage = (
@@ -56,8 +59,7 @@ export const dataMounts = () =>
     readonly: false,
   })
 
-// image/startos_setup.py, run through the entrypoint so that the database it
-// touches stays owned by Vulgarr's user.
+// Through the entrypoint, so the database stays owned by Vulgarr's user.
 export const setupCommand = (
   command: 'apply' | 'words-get' | 'words-set',
 ): [string, ...string[]] => [
@@ -66,13 +68,3 @@ export const setupCommand = (
   'startos_setup.py',
   command,
 ]
-
-// Companion watcher. Do not run this through /entrypoint.sh: that script
-// chowns /data, and doing so while Vulgarr is already running can lock the
-// database. Start the daemon as uid 1000 instead.
-export const cleanSubsCommand = (
-  mode?: '--once' | '--backfill',
-): [string, ...string[]] =>
-  mode
-    ? ['python', '/app/clean_subs.py', mode]
-    : ['python', '/app/clean_subs.py']

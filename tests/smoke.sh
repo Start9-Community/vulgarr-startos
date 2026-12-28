@@ -52,6 +52,7 @@ the old boat was gone again.
 Great, what a beautiful evening.
 SRT
 chmod -R a+rwX "$work"
+touch -d "2 years ago" "$clip"
 original_audio=$(ffmpeg -v error -i "$clip" -map 0:a:0 -c copy -f md5 -)
 
 # --- Start as StartOS does: the setup one-shot, then the server.
@@ -97,7 +98,7 @@ same "word list replaced" "$(setup words-get null | jq -c sort)" "$(jq -c sort <
 [ "$(setting wordlist_version)" -gt "$version" ] || fail "word list version did not move"
 setup apply '{"settings":{"speech_check_enabled":false,"default_precise_mode":"estimate"},"apps":'"$radarr"'}'
 
-docker run -d --name vulgarr-smoke --network $net -p 127.0.0.1:8000:8000 \
+docker run -d --name vulgarr-smoke --network $net -p 127.0.0.1:8000:8000 -u 1000:1000 -e HOME=/home/spf \
   -e PUID=1000 -e PGID=1000 -e TZ=Etc/UTC \
   -v vulgarr-smoke:/data -v "$work/media:/mnt/volumes/Media" "$image" >/dev/null
 url=http://127.0.0.1:8000
@@ -106,11 +107,15 @@ curl -fsS --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null $url/static
 # Run as uid 1000; /entrypoint.sh would chown /data under the live server.
 docker exec -d -u 1000:1000 vulgarr-smoke python /app/clean_subs.py
 for _ in $(seq 1 30); do
-  docker exec vulgarr-smoke test -f /data/clean_subs/heartbeat && break
+  docker exec vulgarr-smoke test -f /data/clean_subs/state.json && break
   sleep 1
 done
-docker exec vulgarr-smoke test -f /data/clean_subs/heartbeat || fail "clean subtitle watcher did not start"
+docker exec vulgarr-smoke test -f /data/clean_subs/state.json || fail "clean subtitle watcher did not start"
 status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+for asset in htmx.min.js tabler-icons/tabler-icons.min.css tabler-icons/fonts/tabler-icons.woff2; do
+  same "$asset" "$(status $url/static/vendor/$asset)" 200
+done
+same "pages load nothing from other hosts" "$(curl -s -u "admin:$password" $url/library | grep -cE '(src|href)="https?://[^"]*\.(js|css)' || true)" 0
 same "settings without a password" "$(status $url/settings)" 401
 same "setup wizard without a password" "$(status $url/setup)" 401
 same "settings with a wrong password" "$(status -u admin:wrong $url/settings)" 401
@@ -158,6 +163,7 @@ same "library sync" "$(status -u "admin:$password" -X POST $url/library/sync)" 3
 same "process request" "$(status -u "admin:$password" -X POST $url/library/1/process)" 200
 wait_for_job 60
 check_clip estimate 2.5
+same "original kept for the whole retention period" "$(docker exec vulgarr-smoke find /data/backups -name '*.orig' -mmin -60 | wc -l)" 1
 
 # --- Again through Radarr's webhook, with the options that download models.
 post() { status -X POST -H 'Content-Type: application/json' -d "$2" "$url/webhooks/radarr?token=$1"; }

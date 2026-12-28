@@ -1,5 +1,5 @@
 import { sdk } from '../sdk'
-import { backfillCleanSubtitles, cleanSubtitles } from './cleanSubtitles'
+import { rebuildCleanSubtitles, cleanSubtitles } from './cleanSubtitles'
 import { connectApps } from './connectApps'
 import { mediaStorage } from './mediaStorage'
 import { setAdminPassword } from './setAdminPassword'
@@ -12,5 +12,5 @@ export const actions = sdk.Actions.of()
   .addAction(connectApps)
   .addAction(wordList)
   .addAction(cleanSubtitles)
-  .addAction(backfillCleanSubtitles)
+  .addAction(rebuildCleanSubtitles)
   .addAction(webhookAddresses)

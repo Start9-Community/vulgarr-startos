@@ -8,12 +8,13 @@ const inputSpec = InputSpec.of({
   connectedApps: Value.multiselect({
     name: i18n('Apps'),
     description: i18n(
-      '- Radarr: where Vulgarr finds your movies\n- Sonarr: where it finds your TV episodes\n- Bazarr: optional, fetches missing subtitles. Copy its API key into Vulgarr’s settings yourself.',
+      '- Radarr: where Vulgarr finds your movies\n- Sonarr: where it finds your TV episodes\n- Bazarr: optional, fetches missing subtitles. Copy its API key into Vulgarr’s settings yourself.\n- Jellyfin: optional, rescans its library when Vulgarr writes a Clean subtitle file',
     ),
     values: {
       radarr: 'Radarr',
       sonarr: 'Sonarr',
       bazarr: 'Bazarr',
+      jellyfin: 'Jellyfin',
     } satisfies Record<(typeof connectedApp.options)[number], string>,
     default: ['radarr'],
   }),
@@ -25,7 +26,7 @@ export const connectApps = sdk.Action.withInput(
   async () => ({
     name: i18n('Connect Apps'),
     description: i18n(
-      'Choose which apps on this server Vulgarr works with. Radarr’s and Sonarr’s addresses and API keys are filled in and kept up to date for you. Changing the selection restarts Vulgarr, which interrupts anything being processed.',
+      'Choose which apps on this server Vulgarr works with. Their addresses and API keys are filled in and kept up to date for you, except Bazarr’s key. Changing the selection restarts Vulgarr, which interrupts anything being processed.',
     ),
     warning: null,
     allowedStatuses: 'any',
@@ -37,7 +38,6 @@ export const connectApps = sdk.Action.withInput(
 
   async () => {
     const connectedApps = await storeJson.read((s) => s.connectedApps).once()
-    // Nothing connected yet: let the form suggest Radarr.
     return connectedApps?.length ? { connectedApps } : null
   },
 

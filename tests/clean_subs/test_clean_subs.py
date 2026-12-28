@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "image"))
@@ -186,8 +187,7 @@ class SourceAndStateTests(unittest.TestCase):
         clean_subs.STATE_DIR = self.data / "clean_subs"
         clean_subs.EMBEDDED_DIR = self.data / "embedded_subs"
         clean_subs.STATE_FILE = clean_subs.STATE_DIR / "state.json"
-        clean_subs.HEARTBEAT = clean_subs.STATE_DIR / "heartbeat"
-        clean_subs.BACKFILL_FLAG = clean_subs.STATE_DIR / "backfill"
+        clean_subs.REBUILD_FLAG = clean_subs.STATE_DIR / "rebuild"
         self.video = self.media / "Sample.mkv"
         self.video.write_bytes(b"not a real video")
         self.config = clean_subs.Config()
@@ -234,7 +234,7 @@ class SourceAndStateTests(unittest.TestCase):
         other = self.media / "Sample.en.srt"
         other.write_text("1\n00:00:01,000 --> 00:00:02,000\nother\n", encoding="utf-8")
         source = clean_subs.resolve_subtitle_source(
-            self.video, str(preferred), "en", self.root
+            self.video, str(preferred), "en", self.root, self.media / "Sample.Clean.vol.srt"
         )
         self.assertEqual(source, preferred)
 
@@ -244,7 +244,7 @@ class SourceAndStateTests(unittest.TestCase):
         english = self.media / "Sample.en.srt"
         english.write_text(SAMPLE_SRT, encoding="utf-8")
         source = clean_subs.resolve_subtitle_source(
-            self.video, str(clean), "en", self.root
+            self.video, str(clean), "en", self.root, self.media / "Sample.Clean.vol.srt"
         )
         self.assertEqual(source, english)
 
@@ -252,7 +252,7 @@ class SourceAndStateTests(unittest.TestCase):
         english = self.media / "Sample.en.srt"
         english.write_text(SAMPLE_SRT, encoding="utf-8")
         source = clean_subs.resolve_subtitle_source(
-            self.video, None, "en", self.root
+            self.video, None, "en", self.root, self.media / "Sample.Clean.vol.srt"
         )
         self.assertEqual(source, english)
 
@@ -265,7 +265,7 @@ class SourceAndStateTests(unittest.TestCase):
         cached = clean_subs.EMBEDDED_DIR / f"{key}.en.srt"
         cached.write_text(SAMPLE_SRT, encoding="utf-8")
         source = clean_subs.resolve_subtitle_source(
-            self.video, None, "en", self.root
+            self.video, None, "en", self.root, self.media / "Sample.Clean.vol.srt"
         )
         self.assertEqual(source, cached)
 
@@ -325,18 +325,48 @@ class SourceAndStateTests(unittest.TestCase):
         conn.close()
         self.assertEqual(clean_subs.poll(self.config), 1)
 
-    def test_backfill_writes_existing_title(self):
+    def test_rebuild_writes_existing_title(self):
         english = self.media / "Sample.en.srt"
         english.write_text(SAMPLE_SRT, encoding="utf-8")
         self.add_title()
         clean_subs.poll(self.config)  # baseline
-        self.assertEqual(clean_subs.poll(self.config, backfill=True), 1)
+        self.assertEqual(clean_subs.poll(self.config, rebuild=True), 1)
         sidecar = self.media / "Sample.Clean.vol.srt"
         self.assertTrue(sidecar.is_file())
         body = sidecar.read_text(encoding="utf-8")
         self.assertIn("Hello there.", body)
         self.assertNotIn(" hell", body.lower())
         self.assertIn("****", body)
+
+    def test_title_with_clean_in_its_name(self):
+        video = self.media / "Come.Clean.2021.mkv"
+        video.write_bytes(b"movie")
+        english = self.media / "Come.Clean.2021.en.srt"
+        english.write_text(SAMPLE_SRT, encoding="utf-8")
+        clean_subs.poll(self.config)
+        self.add_title(video_path=str(video), subtitle_path=str(english))
+        self.assertEqual(clean_subs.poll(self.config), 1)
+        self.assertTrue((self.media / "Come.Clean.2021.Clean.vol.srt").is_file())
+
+    def test_title_without_subtitles_is_tried_once(self):
+        clean_subs.poll(self.config)
+        self.add_title()
+        with mock.patch.object(
+            clean_subs, "extract_embedded_subtitle", return_value=None
+        ) as extract:
+            clean_subs.poll(self.config)
+            clean_subs.poll(self.config)
+        extract.assert_called_once()
+
+    def test_offline_storage_is_tried_again(self):
+        english = self.media / "Sample.en.srt"
+        english.write_text(SAMPLE_SRT, encoding="utf-8")
+        clean_subs.poll(self.config)
+        self.add_title()
+        self.video.unlink()
+        self.assertEqual(clean_subs.poll(self.config), 0)
+        self.video.write_bytes(b"back online")
+        self.assertEqual(clean_subs.poll(self.config), 1)
 
     def test_readonly_connection(self):
         conn = clean_subs.connect_ro(self.db)

@@ -1,0 +1,24 @@
+Load the web interface's script and icon font from Vulgarr itself.
+
+Upstream (app/templates/base.html) loads htmx from unpkg.com and Tabler Icons
+from cdn.jsdelivr.net on every page. Those hosts could run code in a page that
+shows API keys, and the buttons do nothing without internet access. The
+Dockerfile downloads the same two versions into app/static/vendor.
+
+Retire this patch when upstream serves both files itself.
+
+diff --git a/app/templates/base.html b/app/templates/base.html
+index 04fb71f..e6c4d04 100644
+--- a/app/templates/base.html
++++ b/app/templates/base.html
+@@ -5,8 +5,8 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>Vulgarr</title>
+   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.46.0/dist/tabler-icons.min.css">
+-  <script src="https://unpkg.com/htmx.org@2.0.3"></script>
++  <link rel="stylesheet" href="/static/vendor/tabler-icons/tabler-icons.min.css">
++  <script src="/static/vendor/htmx.min.js"></script>
+   <style>
+     {% include "partials/theme_vars.html" %}
+     /* Defense in depth: several places surface raw external text -- ffmpeg
