@@ -1,25 +1,22 @@
-Keep MP4 chapter tracks from failing output verification.
+Keep MP4 chapter and timecode tracks from failing a job.
 
-Upstream (app/mux/remux.py) copies every stream with -map 0 and also maps
-chapters with -map_chapters 0. For MP4, ffmpeg's muxer writes chapters as a
-QuickTime chapter track (codec_type=data). -map 0 already copies an existing
-chapter track, and -map_chapters adds another, so verify_output sees extra
-streams. Some MP4s expose chapters only as container metadata, so the output
-still gains a chapter track the source probe never listed.
+Both filters (app/mux/remux.py and app/mux/scene_blur.py) copy every stream and
+also map chapters. For MP4, ffmpeg writes mapped chapters as a QuickTime text
+track (codec_type=data, tag "text"), so a source that has one ends up with two,
+and one that lists chapters only as metadata gains one. Either way the stream
+count check fails.
 
-Drop data streams from the copy (chapters are rewritten by -map_chapters),
-count only non-data streams in verify_output, and check that the chapter
-count is unchanged. Genuine missing or extra video, audio, subtitle and
-attachment streams still fail verification.
+ffmpeg can't copy an MP4 timecode track (tag "tmcd") either, so those jobs fail
+too; it writes a new one from the metadata.
 
-The video filter (app/mux/scene_blur.py) maps data streams and counts them the
-same way, and gets the same change.
+Leave both kinds of track out of the copy and the count, and compare the number
+of chapters instead. Other data streams, such as camera telemetry, are still
+copied and counted.
 
-Retire this patch when upstream's output checks ignore chapter tracks and
-neither filter duplicates them.
+Retire this patch when upstream does the same in both filters.
 
 diff --git a/app/mux/remux.py b/app/mux/remux.py
-index e8f8e50..1ed6d5d 100644
+index e8f8e50..3cce071 100644
 --- a/app/mux/remux.py
 +++ b/app/mux/remux.py
 @@ -130,6 +130,7 @@ async def probe(ffprobe_bin: str, path: Path) -> dict:
@@ -30,45 +27,56 @@ index e8f8e50..1ed6d5d 100644
              str(path),
          ],
          timeout=60,
-@@ -143,6 +144,18 @@ def _audio_streams(probe_data: dict) -> list[dict]:
+@@ -143,6 +144,27 @@ def _audio_streams(probe_data: dict) -> list[dict]:
      return [s for s in probe_data["streams"] if s["codec_type"] == "audio"]
  
  
-+def _counted_streams(probe_data: dict) -> list[dict]:
-+    """Streams whose count verify_output compares.
++def _is_written_by_ffmpeg(stream: dict) -> bool:
++    """MP4 chapter and timecode tracks, which ffmpeg's muxer writes itself."""
++    return stream.get("codec_type") == "data" and stream.get("codec_tag_string") in ("text", "tmcd")
 +
-+    MP4 stores chapters as a QuickTime chapter track (codec_type=data). ffmpeg
-+    writes that track whenever chapters are mapped, even if the source listed
-+    chapters only as container metadata, so counting every stream makes a
-+    valid remux look like it gained a track. Data streams are ignored here;
-+    chapter count is checked separately.
-+    """
-+    return [s for s in probe_data["streams"] if s.get("codec_type") != "data"]
++
++def _skip_maps(probe_data: dict, input_index: int) -> list[str]:
++    tracks = [s["index"] for s in probe_data["streams"] if _is_written_by_ffmpeg(s)]
++    return [arg for index in tracks for arg in ("-map", f"-{input_index}:{index}")]
++
++
++def _counted_streams(probe_data: dict) -> list[dict]:
++    return [s for s in probe_data["streams"] if not _is_written_by_ffmpeg(s)]
++
++
++def _verify_chapters(original_probe: dict, new_probe: dict, tmp_path: Path) -> None:
++    expected = len(original_probe.get("chapters") or [])
++    actual = len(new_probe.get("chapters") or [])
++    if actual != expected:
++        raise RemuxError(f"Chapter count mismatch for {tmp_path}: expected {expected}, got {actual}")
 +
 +
  @dataclass(frozen=True)
  class AudioStreamPlan:
      source_index: int  # audio-relative index to derive the clean tracks from
-@@ -258,6 +271,10 @@ async def build_clean_track(
+@@ -227,6 +249,7 @@ async def build_clean_track(
+     audio_bitrate: str = "192k",
+     timeout: float = 3600,
+     on_progress: ProgressCallback | None = None,
++    skip_maps: list[str] | None = None,
+ ) -> Path:
+     """Run ffmpeg to produce a temp file with all original streams copied plus one new
+     muted track per (severity, intervals) pair, all generated in a single pass."""
+@@ -258,6 +281,7 @@ async def build_clean_track(
      filter_parts = []
      codec_args: list[str] = []
      map_args = ["-map", "0"]
-+    # MP4 chapter tracks are data streams. Copying them and also mapping
-+    # chapters writes the chapter track twice. Drop data streams here;
-+    # -map_chapters writes the chapters back.
-+    map_args += ["-map", "-0:d"]
++    map_args += skip_maps or []
      for stale_index in plan.existing_clean_indices:
          map_args += ["-map", f"-0:a:{stale_index}"]  # drop prior clean track(s) before re-adding fresh ones
  
-@@ -336,14 +353,24 @@ async def verify_output(
-     new_probe = await probe(ffprobe_bin, tmp_path)
+@@ -337,13 +361,17 @@ async def verify_output(
  
      # +1 per freshly-generated clean track, minus any stale clean track(s) from a
--    # prior run that got replaced rather than kept.
+     # prior run that got replaced rather than kept.
 -    expected_streams = len(original_probe["streams"]) + len(new_track_output_indices) - stale_clean_tracks_dropped
 -    actual_streams = len(new_probe["streams"])
-+    # prior run that got replaced rather than kept. Data streams (MP4 chapter
-+    # tracks) are left out: see _counted_streams.
 +    expected_streams = (
 +        len(_counted_streams(original_probe)) + len(new_track_output_indices) - stale_clean_tracks_dropped
 +    )
@@ -78,38 +86,61 @@ index e8f8e50..1ed6d5d 100644
              f"Stream count mismatch for {tmp_path}: expected {expected_streams}, got {actual_streams}"
          )
  
-+    orig_chapters = len(original_probe.get("chapters") or [])
-+    new_chapters = len(new_probe.get("chapters") or [])
-+    if orig_chapters != new_chapters:
-+        raise RemuxError(
-+            f"Chapter count mismatch for {tmp_path}: expected {orig_chapters}, got {new_chapters}"
-+        )
++    _verify_chapters(original_probe, new_probe, tmp_path)
 +
      orig_duration = float(original_probe["format"].get("duration", 0))
      new_duration = float(new_probe["format"].get("duration", 0))
      if orig_duration and abs(orig_duration - new_duration) > 2.0:
+@@ -420,6 +448,7 @@ async def remux_with_clean_track(
+         clean_track_title=clean_track_title,
+         clean_track_language=clean_track_language,
+         on_progress=on_progress,
++        skip_maps=_skip_maps(src_probe, 0),
+     )
+ 
+     # BaseException, not Exception: a cancellation landing here (cancel_job, or
 diff --git a/app/mux/scene_blur.py b/app/mux/scene_blur.py
-index 6dd6cd7..60d47b8 100644
+index 6dd6cd7..1ac8d54 100644
 --- a/app/mux/scene_blur.py
 +++ b/app/mux/scene_blur.py
-@@ -63,6 +63,7 @@ from typing import Callable
- from app.audio.mute import MuteInterval, _MAX_TERMS_PER_STAGE
- from app.common.intervals import merge_intervals
- from app.mux.remux import (
-+    _counted_streams,
-     ProgressCallback,
+@@ -67,8 +67,11 @@ from app.mux.remux import (
      RemuxError,
      StageCallback,
-@@ -1724,7 +1725,7 @@ async def _mux_final_output(
+     _audio_streams,
++    _counted_streams,
+     _run,
+     _run_with_progress,
++    _skip_maps,
++    _verify_chapters,
+     probe,
+ )
+ from app.mux.tempfiles import remove_orphaned_temp_files
+@@ -1677,6 +1680,7 @@ async def build_blurred_video(
+             audio_streams=audio_streams,
+             out_path=tmp_path,
+             timeout=timeout,
++            skip_maps=_skip_maps(src_probe, 1),
+         )
+     except asyncio.CancelledError:
+         tmp_path.unlink(missing_ok=True)
+@@ -1697,6 +1701,7 @@ async def _mux_final_output(
+     audio_streams: list[dict],
+     out_path: Path,
+     timeout: float,
++    skip_maps: list[str] | None = None,
+ ) -> None:
+     """Combines the already-fully-processed concatenated video (input 0, pure
+     stream-copy here -- all the real encoding work already happened per-segment)
+@@ -1724,7 +1729,7 @@ async def _mux_final_output(
      # Subtitles/chapters/metadata always come from the original (index 1) --
      # the concatenated .mkv video (index 0) and audio (index 2, if present)
      # carry only their own stream types.
 -    map_args += ["-map", "1:s?", "-map", "1:d?", "-map", "1:t?"]
-+    map_args += ["-map", "1:s?", "-map", "1:t?"]
++    map_args += ["-map", "1:s?", "-map", "1:d?", "-map", "1:t?", *(skip_maps or [])]
  
      cmd = [ffmpeg_bin, "-y", "-nostdin", "-loglevel", "error"]
      for inp in inputs:
-@@ -1761,8 +1762,8 @@ async def verify_blurred_output(
+@@ -1761,10 +1766,11 @@ async def verify_blurred_output(
      stream count as the source, not a modified one."""
      new_probe = await probe(ffprobe_bin, tmp_path)
  
@@ -119,4 +150,7 @@ index 6dd6cd7..60d47b8 100644
 +    actual_streams = len(_counted_streams(new_probe))
      if actual_streams != expected_streams:
          raise RemuxError(f"Stream count mismatch for {tmp_path}: expected {expected_streams}, got {actual_streams}")
++    _verify_chapters(original_probe, new_probe, tmp_path)
  
+     orig_duration = float(original_probe["format"].get("duration", 0))
+     new_duration = float(new_probe["format"].get("duration", 0))

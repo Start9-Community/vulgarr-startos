@@ -191,6 +191,7 @@ class SourceAndStateTests(unittest.TestCase):
         self.video = self.media / "Sample.mkv"
         self.video.write_bytes(b"not a real video")
         self.config = clean_subs.Config()
+        clean_subs._retry_at.clear()
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -357,6 +358,41 @@ class SourceAndStateTests(unittest.TestCase):
             clean_subs.poll(self.config)
             clean_subs.poll(self.config)
         extract.assert_called_once()
+
+    def test_failed_write_stays_pending_until_storage_is_writable(self):
+        english = self.media / "Sample.en.srt"
+        english.write_text(SAMPLE_SRT, encoding="utf-8")
+        clean_subs.poll(self.config)
+        self.add_title()
+        with mock.patch.object(
+            clean_subs, "process_title", side_effect=PermissionError("not writable")
+        ) as process:
+            self.assertEqual(clean_subs.poll(self.config), 0)
+            self.assertEqual(clean_subs.poll(self.config), 0)
+            process.assert_called_once()
+        clean_subs._retry_at.clear()  # a restart, or the delay running out
+        self.assertEqual(clean_subs.poll(self.config), 1)
+        self.assertTrue((self.media / "Sample.Clean.vol.srt").is_file())
+
+    def test_failed_extraction_is_not_taken_for_missing_subtitles(self):
+        clean_subs.poll(self.config)
+        self.add_title()
+        with mock.patch.object(
+            clean_subs.subprocess, "run", side_effect=OSError("read error")
+        ):
+            self.assertEqual(clean_subs.poll(self.config), 0)
+        clean_subs._retry_at.clear()
+        (self.media / "Sample.en.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+        self.assertEqual(clean_subs.poll(self.config), 1)
+
+    def test_rebuild_of_an_offline_title_stays_pending(self):
+        (self.media / "Sample.en.srt").write_text(SAMPLE_SRT, encoding="utf-8")
+        self.add_title()
+        clean_subs.poll(self.config)
+        self.video.unlink()
+        self.assertEqual(clean_subs.poll(self.config, rebuild=True), 0)
+        self.video.write_bytes(b"back online")
+        self.assertEqual(clean_subs.poll(self.config), 1)
 
     def test_offline_storage_is_tried_again(self):
         english = self.media / "Sample.en.srt"

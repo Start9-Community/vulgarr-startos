@@ -28,8 +28,10 @@ DB_PATH = Path(os.environ.get("CLEAN_SUBS_DB", str(DATA_DIR / "app.db")))
 STATE_DIR = Path(os.environ.get("CLEAN_SUBS_STATE_DIR", str(DATA_DIR / "clean_subs")))
 EMBEDDED_DIR = Path(os.environ.get("CLEAN_SUBS_EMBEDDED", str(DATA_DIR / "embedded_subs")))
 POLL_SECONDS = float(os.environ.get("CLEAN_SUBS_POLL", "8"))
+RETRY_SECONDS = 600
 STATE_FILE = STATE_DIR / "state.json"
 REBUILD_FLAG = STATE_DIR / "rebuild"
+_retry_at: dict[str, float] = {}
 
 # Same kept-cue window Vulgarr uses when deciding a line was left audible.
 KEPT_CUE_TIME_TOLERANCE_SECONDS = 2.0
@@ -367,29 +369,24 @@ def cached_embedded_path(video_path: Path, language: str) -> Path | None:
 def extract_embedded_subtitle(video_path: Path, language: str, dest: Path) -> Path | None:
     ffmpeg = os.environ.get("CLEAN_SUBS_FFMPEG", "ffmpeg")
     ffprobe = os.environ.get("CLEAN_SUBS_FFPROBE", "ffprobe")
-    try:
-        probe = subprocess.run(
-            [
-                ffprobe,
-                "-v",
-                "error",
-                "-select_streams",
-                "s",
-                "-show_entries",
-                "stream=index,codec_name,codec_type:stream_tags:stream_disposition=forced",
-                "-of",
-                "json",
-                str(video_path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        LOG.info("ffprobe unavailable or failed for %s: %s", video_path, exc)
-        return None
-    if probe.returncode != 0:
-        return None
+    probe = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "s",
+            "-show_entries",
+            "stream=index,codec_name,codec_type:stream_tags:stream_disposition=forced",
+            "-of",
+            "json",
+            str(video_path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     streams = json.loads(probe.stdout or "{}").get("streams", [])
     codes = set(_lang_candidates(language))
     candidates: list[int] = []
@@ -416,16 +413,11 @@ def extract_embedded_subtitle(video_path: Path, language: str, dest: Path) -> Pa
     if not candidates:
         return None
     dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.unlink(missing_ok=True)
     cmd = [ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(video_path)]
     cmd += ["-map", f"0:{candidates[0]}", "-c:s", "srt", str(dest)]
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        LOG.info("ffmpeg extract failed for %s: %s", video_path, exc)
-        return None
-    if result.returncode != 0 or not dest.exists() or dest.stat().st_size == 0:
-        return None
-    return dest
+    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=900)
+    return dest if dest.stat().st_size else None
 
 
 def resolve_subtitle_source(
@@ -642,13 +634,17 @@ def poll(config: Config, rebuild: bool = False) -> int:
                 dest = output_path(row, settings)
                 previous = state["titles"].get(tid) or {}
                 if first_run:
-                    state["titles"][tid] = {"key": key, "generated": dest.is_file()}
+                    state["titles"][tid] = {"key": key, "generated": os.path.isfile(dest)}
                     continue
-                removed = previous.get("generated") and not dest.is_file()
+                removed = previous.get("generated") and not os.path.isfile(dest)
                 if not (rebuild or previous.get("key") != key or removed):
                     continue
+                if not rebuild and time.monotonic() < _retry_at.get(tid, 0):
+                    continue
+                # Without an entry, a title stays pending.
+                state["titles"].pop(tid, None)
                 # Its storage may be offline; the next poll looks again.
-                if not Path(row["video_path"]).is_file():
+                if not os.path.isfile(row["video_path"]):
                     continue
                 try:
                     generated = process_title(
@@ -656,8 +652,8 @@ def poll(config: Config, rebuild: bool = False) -> int:
                     )
                 except Exception:
                     LOG.exception("Failed to write %s", dest)
-                    generated = False
-                # A failure is recorded too, or every poll would repeat it.
+                    _retry_at[tid] = time.monotonic() + RETRY_SECONDS
+                    continue
                 state["titles"][tid] = {"key": key, "generated": generated}
                 wrote += generated
         if json.dumps(state, sort_keys=True) != before:

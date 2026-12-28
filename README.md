@@ -62,7 +62,7 @@ Each file in `patches/` states at its top the upstream behaviour it changes and 
 | `0001-clean-track-language`            | The **Clean track language tag** setting wins over the original track's language             |
 | `0002-swap-survives-shutdown`          | Stopping Vulgarr while it swaps a new file in never leaves the file missing                  |
 | `0003-speech-check-progress-race`      | A job does not fail as its speech check finishes                                             |
-| `0004-mp4-chapter-track`               | An MP4 with chapters can be processed                                                        |
+| `0004-mp4-chapter-track`               | An MP4 with chapters or a timecode track can be processed                                   |
 | `0005-aac-unsupported-layout`          | The Clean track can be made from channel layouts the AAC encoder rejects, such as Atmos beds |
 | `0006-backup-retention-starts-at-swap` | Kept originals are deleted by their age since the swap, not by the file's own date           |
 | `0007-serve-web-assets-locally`        | htmx and the icon font are served by Vulgarr instead of unpkg.com and cdn.jsdelivr.net       |
@@ -192,7 +192,7 @@ Seven actions. A restart interrupts a title being processed.
 - **Cost:** a restart.
 - **Repeat safety:** safe.
 
-The watcher reads `/data/app.db` read-only every few seconds and writes `<video>.<Clean track title>.<Clean track language>.srt` when a title finishes processing, from the same subtitles Vulgarr matched. A deleted file is written again. A title with no text subtitles is tried once per processing. Titles processed before the watcher first ran are left alone until they are processed again or the next action runs. Its state is in `/data/clean_subs`.
+The watcher reads `/data/app.db` read-only every few seconds and writes `<video>.<Clean track title>.<Clean track language>.srt` when a title finishes processing, from the same subtitles Vulgarr matched. A deleted file is written again. A title with no text subtitles is tried once per processing; a failed read or write is tried again every ten minutes and whenever Vulgarr starts. Titles processed before the watcher first ran are left alone until they are processed again or the next action runs. Its state is in `/data/clean_subs`.
 
 ### Rebuild Clean Subtitles
 

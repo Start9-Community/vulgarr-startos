@@ -43,7 +43,13 @@ export const cleanSubtitles = sdk.Action.withInput(
 
   inputSpec,
 
-  async () => storeJson.read().once(),
+  async () =>
+    storeJson
+      .read(({ cleanSubsEnabled, cleanSubsCensorStyle }) => ({
+        cleanSubsEnabled,
+        cleanSubsCensorStyle,
+      }))
+      .once(),
 
   async ({ effects, input }) => storeJson.merge(effects, input),
 )

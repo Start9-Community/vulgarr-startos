@@ -91,15 +91,18 @@ def _write_chaptered_mp4(path: Path) -> None:
     )
 
 
-def test_counted_streams_ignores_mp4_chapter_tracks():
+def test_only_chapter_text_is_excluded_from_copy():
     probe = {
         "streams": [
-            {"codec_type": "video"},
-            {"codec_type": "audio"},
-            {"codec_type": "data", "codec_name": "bin_data", "codec_tag_string": "text"},
-        ]
+            {"index": 0, "codec_type": "video"},
+            {"index": 1, "codec_type": "audio"},
+            {"index": 2, "codec_type": "data", "codec_tag_string": "text"},
+            {"index": 3, "codec_type": "data", "codec_tag_string": "gpmd"},
+        ],
+        "chapters": [{"id": 0}],
     }
-    assert [s["codec_type"] for s in remux._counted_streams(probe)] == ["video", "audio"]
+    assert remux._skip_maps(probe, 1) == ["-map", "-1:2"]
+    assert [s["index"] for s in remux._counted_streams(probe)] == [0, 1, 3]
 
 
 def test_verify_output_accepts_an_mp4_chapter_track(monkeypatch, tmp_path):
@@ -108,7 +111,6 @@ def test_verify_output_accepts_an_mp4_chapter_track(monkeypatch, tmp_path):
         "streams": [
             {"codec_type": "video"},
             {"codec_type": "audio"},
-            {"codec_type": "data"},
         ],
         "chapters": [{"id": 0}, {"id": 1}],
     }
@@ -118,7 +120,7 @@ def test_verify_output_accepts_an_mp4_chapter_track(monkeypatch, tmp_path):
             {"codec_type": "video"},
             {"codec_type": "audio"},
             {"codec_type": "audio"},
-            {"codec_type": "data"},
+            {"index": 3, "codec_type": "data", "codec_tag_string": "text"},
         ],
         "chapters": [{"id": 0}, {"id": 1}],
     }
@@ -219,7 +221,7 @@ def test_mp4_with_chapters_remuxes_and_keeps_them(tmp_path):
             total_duration=float(source["format"]["duration"]),
             clean_track_title="Clean",
             clean_track_language="vol",
-            on_progress=None,
+            skip_maps=remux._skip_maps(source, 0),
         )
     )
     asyncio.run(
@@ -257,6 +259,7 @@ def test_video_filter_output_keeps_chapters_and_passes_its_check(tmp_path):
             audio_streams=remux._audio_streams(original),
             out_path=out,
             timeout=60,
+            skip_maps=remux._skip_maps(original, 1),
         )
         await scene_blur.verify_blurred_output(
             ffmpeg_bin="ffmpeg",
@@ -267,4 +270,41 @@ def test_video_filter_output_keeps_chapters_and_passes_its_check(tmp_path):
         )
 
     asyncio.run(build_and_check())
-    assert len(_probe(out)["chapters"]) == 2
+    assert [chapter["tags"]["title"] for chapter in _probe(out)["chapters"]] == ["Intro", "Main"]
+
+
+@pytest.mark.parametrize(
+    ("lost", "message"), [("telemetry", "Stream count mismatch"), ("chapters", "Chapter count mismatch")]
+)
+def test_video_filter_rejects_lost_telemetry_or_chapters(monkeypatch, tmp_path, lost, message):
+    ordinary_streams = [
+        {"index": 0, "codec_type": "video"},
+        {"index": 1, "codec_type": "audio"},
+    ]
+    telemetry = {"index": 2, "codec_type": "data", "codec_tag_string": "gpmd"}
+    chapter_text = {"index": 3, "codec_type": "data", "codec_tag_string": "text"}
+    original = {
+        "format": {"duration": "2"},
+        "streams": [*ordinary_streams, telemetry, chapter_text],
+        "chapters": [{"id": 0}],
+    }
+    produced = {
+        **original,
+        "streams": [*ordinary_streams, chapter_text] if lost == "telemetry" else [*ordinary_streams, telemetry],
+        "chapters": [] if lost == "chapters" else original["chapters"],
+    }
+
+    async def fake_probe(*_):
+        return produced
+
+    monkeypatch.setattr(scene_blur, "probe", fake_probe)
+    with pytest.raises(remux.RemuxError, match=message):
+        asyncio.run(
+            scene_blur.verify_blurred_output(
+                ffmpeg_bin="ffmpeg",
+                ffprobe_bin="ffprobe",
+                original_probe=original,
+                tmp_path=tmp_path / "out.mp4",
+                blurred_windows=[],
+            )
+        )
