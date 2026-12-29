@@ -3,6 +3,7 @@ import { storeJson, StoreType } from './fileModels/store.json'
 import {
   bazarrDescription,
   filebrowserDescription,
+  jellyfinDescription,
   nextexplorerDescription,
   radarrDescription,
   sonarrDescription,
@@ -31,9 +32,6 @@ export const dependencies = sdk.Dependencies.of()
       description: radarrDescription,
       metadata: {
         title: 'Radarr',
-        // Local files: start-cli pack fetches remote icons over HTTP and, when a
-        // response is not a recognized image, stores it as icon.ico and then
-        // fails with "cannot filter out unhashed file icon.ico".
         icon: 'icons/radarr.svg',
       },
       versionRange: '>=6.4.4.10685:6',
@@ -66,6 +64,18 @@ export const dependencies = sdk.Dependencies.of()
       kind: 'running',
       healthChecks: ['primary'],
       enabled: connected('bazarr'),
+    }),
+  )
+  .addDependency(
+    sdk.Dependency.optional('jellyfin', {
+      description: jellyfinDescription,
+      metadata: {
+        title: 'Jellyfin',
+        icon: 'icons/jellyfin.svg',
+      },
+      versionRange: '>=12.4:6',
+      kind: 'exists',
+      enabled: connected('jellyfin'),
     }),
   )
   .addDependency(

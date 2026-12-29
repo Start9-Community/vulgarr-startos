@@ -17,10 +17,10 @@ def test_stop_during_the_move_still_swaps_the_new_file_in(monkeypatch, tmp_path)
     moving = threading.Event()
     real_move = shutil.move
 
-    def slow_move(src, dst):
+    def slow_move(src, dst, **kwargs):
         moving.set()
         time.sleep(0.5)
-        return real_move(src, dst)
+        return real_move(src, dst, **kwargs)
 
     async def probe(*_):
         return {

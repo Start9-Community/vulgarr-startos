@@ -1,0 +1,23 @@
+Keep each original for the whole retention period.
+
+Upstream (app/mux/remux.py, remux_with_clean_track) moves the original movie to
+the backup folder with its modification time intact, and the retention sweep
+(app/queue/worker.py, _delete_backups_older_than) deletes by that time. The
+original of any file older than the retention period is therefore deleted within
+the hour. Copying without the timestamps makes the period start at the swap.
+
+Retire this patch when upstream counts the period from the swap.
+
+diff --git a/app/mux/remux.py b/app/mux/remux.py
+index 76808c7..cf35048 100644
+--- a/app/mux/remux.py
++++ b/app/mux/remux.py
+@@ -570,7 +570,7 @@ async def remux_with_clean_track(
+     # shielded or not, and one waiting between two calls would never reach the
+     # second, leaving video_path missing.
+     def _finalize_swap() -> None:
+-        shutil.move(str(video_path), str(backup_path))
++        shutil.move(str(video_path), str(backup_path), copy_function=shutil.copy)
+         try:
+             tmp_path.replace(video_path)
+         except Exception:

@@ -1,5 +1,6 @@
 import { FileHelper } from '@start9labs/start-sdk'
 import { manifest as filebrowserManifest } from 'filebrowser-quantum-startos/startos/manifest'
+import { manifest as jellyfinManifest } from 'jellyfin-startos/startos/manifest'
 import { manifest as nextexplorerManifest } from 'nextexplorer-startos/startos/manifest'
 import { manifest as radarrManifest } from 'radarr-startos/startos/manifest'
 import { manifest as sonarrManifest } from 'sonarr-startos/startos/manifest'
@@ -10,10 +11,9 @@ import {
   adminUsername,
   AppId,
   apps,
-  ArrId,
-  cleanSubsCommand,
   dataMounts,
   filebrowserMountpoint,
+  KeyedAppId,
   nextexplorerMountpoint,
   publicMountpoint,
   setupCommand,
@@ -43,6 +43,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     radarr: await bridgeAddress('radarr'),
     sonarr: await bridgeAddress('sonarr'),
     bazarr: await bridgeAddress('bazarr'),
+    jellyfin: await bridgeAddress('jellyfin'),
   }
 
   let mounts = dataMounts()
@@ -86,6 +87,14 @@ export const main = sdk.setupMain(async ({ effects }) => {
       mountpoint: publicMountpoint('sonarr'),
       readonly: true,
     })
+  if (addresses.jellyfin)
+    mounts = mounts.mountDependency<typeof jellyfinManifest>({
+      dependencyId: 'jellyfin',
+      volumeId: 'public',
+      subpath: null,
+      mountpoint: publicMountpoint('jellyfin'),
+      readonly: true,
+    })
 
   const subcontainer = sdk.SubContainer.of(
     effects,
@@ -108,20 +117,22 @@ export const main = sdk.setupMain(async ({ effects }) => {
   }
   const readonlyNames = granted.filter((v) => v.readonly).map((v) => v.name)
 
-  const arrConnection = async (id: ArrId) => {
+  const connection = async (id: KeyedAppId) => {
     const address = addresses[id]
     if (!address) return null
-    const apiKey = (
-      await FileHelper.string(
-        await subcontainer.subpath(`${publicMountpoint(id)}/api-key`),
+    const apiKey = await FileHelper.string(
+      await subcontainer.subpath(`${publicMountpoint(id)}/api-key`),
+    )
+      .read(
+        (key) => key.trim(),
+        (prev, next) => next === null || prev === next,
       )
-        .read()
-        .const(effects)
-    )?.trim()
+      .const(effects)
     return apiKey ? { url: `http://${address}`, api_key: apiKey } : null
   }
-  const radarr = await arrConnection('radarr')
-  const sonarr = await arrConnection('sonarr')
+  const radarr = await connection('radarr')
+  const sonarr = await connection('sonarr')
+  const jellyfin = await connection('jellyfin')
 
   const env = { PUID: '1000', PGID: '1000', TZ: 'Etc/UTC' }
 
@@ -158,7 +169,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
       subcontainer,
       exec: {
         command: sdk.useEntrypoint(),
-        env,
+        // As root, the entrypoint's su kills Vulgarr two seconds into a stop.
+        user: '1000:1000',
+        env: { ...env, HOME: '/home/spf' },
       },
       ready: {
         display: i18n('Web Interface'),
@@ -177,40 +190,29 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       requires: ['configure'],
     })
-    .addDaemon('clean-subs', {
-      subcontainer,
-      exec: {
-        command: cleanSubsCommand(),
-        user: '1000:1000',
-        env: {
-          ...env,
-          CLEAN_SUBS_ENABLED: store.cleanSubsEnabled ? 'true' : 'false',
-          CLEAN_SUBS_TITLE: store.cleanSubsTitle ?? '',
-          CLEAN_SUBS_LANGUAGE: store.cleanSubsLanguage ?? '',
-          CLEAN_SUBS_CENSOR_STYLE: store.cleanSubsCensorStyle,
-          CLEAN_SUBS_JELLYFIN_URL: store.jellyfinUrl ?? '',
-          CLEAN_SUBS_JELLYFIN_API_KEY: store.jellyfinApiKey ?? '',
-        },
-      },
-      ready: {
-        display: i18n('Clean Subtitles'),
-        gracePeriod: 30_000,
-        fn: () =>
-          sdk.healthCheck.runHealthScript(
-            [
-              'python',
-              '-c',
-              'import os,sys,time; p="/data/clean_subs/heartbeat"; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p)<60 else 1)',
-            ],
+    .addDaemon('clean-subs', () =>
+      store.cleanSubsEnabled
+        ? {
             subcontainer,
-            {
-              errorMessage: i18n('The clean subtitle watcher is not running'),
-              message: () => i18n('Clean subtitle files are being written'),
+            exec: {
+              command: ['python', '/app/clean_subs.py'],
+              user: '1000:1000',
+              env: {
+                CLEAN_SUBS_CENSOR_STYLE: store.cleanSubsCensorStyle,
+                ...(jellyfin && {
+                  CLEAN_SUBS_JELLYFIN_URL: jellyfin.url,
+                  CLEAN_SUBS_JELLYFIN_API_KEY: jellyfin.api_key,
+                }),
+              },
             },
-          ),
-      },
-      requires: ['primary'],
-    })
+            ready: {
+              display: null,
+              fn: () => ({ result: 'success', message: null }),
+            },
+            requires: ['primary'],
+          }
+        : null,
+    )
     .addHealthCheck('shared-volumes', () =>
       granted.length
         ? {

@@ -7,7 +7,7 @@
 ## What you get on StartOS
 
 - The Vulgarr web interface, behind a sign-in that is set up for you.
-- Radarr and Sonarr on this server connected for you, with their addresses and API keys kept up to date.
+- Radarr, Sonarr and Jellyfin on this server connected for you, with their addresses and API keys kept up to date.
 - An audio filter that adds a second audio track, named **Clean**, with the lines or words that match your word list muted. The original audio track is left as it is and stays the default.
 - After that Clean track is added, a censored subtitle file is written next to the movie or episode, named like `Movie.Clean.vol.srt`, using the same word list.
 - A video filter that finds nudity and explicit scenes and writes a separate **Vulgarr Edit** copy with them blurred.
@@ -30,7 +30,7 @@ The video filter needs no subtitles and never changes the original file. Its **V
 1. Set up Radarr for movies, Sonarr for TV shows, or both, with their libraries on a shared volume or in FileBrowser Quantum or NextExplorer.
 2. Run **Set Admin Password** and save the username and password it shows. The password is shown only once.
 3. If your library is on a shared volume, open **System → Shared Volumes** in StartOS and give Vulgarr **Read/write** access to it. If it is in FileBrowser Quantum or NextExplorer, run **Media Storage** and choose the same one Radarr and Sonarr use.
-4. Run **Connect Apps** and choose Radarr, Sonarr, or both. Bazarr, which fetches missing subtitles, is optional.
+4. Run **Connect Apps** and choose Radarr, Sonarr, or both. Bazarr, which fetches missing subtitles, and Jellyfin, which then shows new Clean subtitles without waiting for a scan, are optional.
 5. Start Vulgarr, open the Web UI, and sign in.
 6. Open **Word list** and review the words Vulgarr starts with. See [The word list](#the-word-list).
 7. Open **Settings** and choose how much is muted, whether you review scenes before they are blurred, and how long originals are kept, **before** the first sync. See [How much is muted](#how-much-is-muted), [Blurring scenes](#blurring-scenes) and [Originals and disk space](#originals-and-disk-space). Select **Save settings**.
@@ -59,7 +59,7 @@ Under **Settings → Audio Processing**, **Default mute precision for new titles
 
 - **Whole line** (the starting choice) mutes the whole subtitle line, often several seconds.
 - **Precise (word-position estimate)** guesses where the word falls in the line and mutes a short stretch around it. It is fast, but can miss when the line is spoken unevenly.
-- **Precise (Whisper forced alignment)** listens to the line to find the word, and mutes the least. It is slower and downloads a speech model the first time.
+- **Precise (Whisper forced alignment)** listens to the line to find the word, and mutes the least. It is slower and downloads a speech model of about 1.2 GB the first time.
 
 The setting applies only to titles added after you save it, so choose before the first sync. For titles already in Vulgarr, change it on the title's, season's or show's own page.
 
@@ -72,6 +72,10 @@ The setting applies only to titles added after you save it, so choose before the
 To review scenes before anything is blurred, untick **Auto-approve and auto-process** under **Settings → Video Processing**. You then select **Approve** or **Reject** on each scene and apply the approved ones yourself.
 
 Scanning and blurring both take a lot of processor time.
+
+### Memory
+
+Vulgarr can use about 4 GB of memory while it processes a title with **Speech check** and Whisper alignment on, and keeps the speech models loaded until it restarts.
 
 ### Playing the results
 
@@ -97,7 +101,7 @@ To stop automatic processing, delete the webhook in Radarr or Sonarr, or untick 
 
 ### Originals and disk space
 
-Vulgarr keeps the original of every file the audio filter processes for 7 days, inside its own storage. Processing many titles at once can fill your server's drive. Under **Settings → Backups**:
+Vulgarr keeps the original of every file the audio filter processes for 7 days, inside its own storage. Processing many titles at once can fill your server's drive. There is no button to put an original back; to undo the audio filter, choose the original audio track, which every processed file still has. Under **Settings → Backups**:
 
 - Lower **Delete backups older than (days)** to keep them for less time. `0` keeps them forever.
 - Untick **Keep backups** to delete each original as soon as its new file is in place. Vulgarr then has no other copy of the unmodified file. The original audio track is still in the new file.
@@ -108,7 +112,9 @@ These originals are left out of StartOS backups.
 
 - **Reset Admin Password** generates a new password. The old one stops working.
 - **Media Storage** and **Connect Apps** can be run again whenever you add or drop storage or an app.
-- **Clean Subtitles** turns the sidecar files on or off, changes their filename and censoring style, and can point at Jellyfin so the library refreshes after a file is written. Titles processed before this package wrote sidecars need **Backfill Clean Subtitles**.
+- **Clean Subtitles** turns the Clean subtitle files on or off and sets what replaces each word.
+- **Rebuild Clean Subtitles** writes the Clean subtitle file again for every title with a Clean track. Run it after changing the word list or the censoring style.
+- The off-hours window in Vulgarr's settings uses UTC, not your local time.
 - To use Bazarr, choose it in **Connect Apps**, then copy its API key from Bazarr's **Settings → General** into Vulgarr's **Settings → Integrations**.
 - Any action that restarts Vulgarr, and stopping or backing it up, interrupts a title being processed. Wait until **Activity** is empty.
 - Sign-in, the Radarr and Sonarr connections and the webhook token are managed by StartOS: changing them in Vulgarr's settings is undone on the next restart. If you turn the login off there, Vulgarr is open to anyone who can reach it until then.

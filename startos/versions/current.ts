@@ -1,18 +1,43 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const current = VersionInfo.of({
-  version: '2.8.1:3',
+  version: '2.8.1:4',
   releaseNotes: {
-    en_US:
-      'After Vulgarr adds a Clean audio track, a matching censored subtitle file is written next to the movie or episode. Existing titles can be filled in with Backfill Clean Subtitles.\n\nMP4 movies with chapters can be processed, and a Clean track can be made from 8-channel audio layouts the AAC encoder used to reject. The original audio track is still copied unchanged.\n\n[Vulgarr 2.8.1 release notes](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)',
-    es_ES:
-      'Cuando Vulgarr añade una pista de audio Clean, se escribe junto a la película o el episodio un archivo de subtítulos censurado. Los títulos existentes se pueden completar con Rellenar subtítulos Clean.\n\nSe pueden procesar películas MP4 con capítulos, y se puede crear una pista Clean a partir de disposiciones de audio de 8 canales que el codificador AAC rechazaba. La pista de audio original se sigue copiando sin cambios.\n\n[Notas de la versión de Vulgarr 2.8.1](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)',
-    de_DE:
-      'Nachdem Vulgarr eine Clean-Tonspur hinzufügt, wird neben dem Film oder der Folge eine passende zensierte Untertiteldatei geschrieben. Vorhandene Titel lassen sich mit Clean-Untertitel nachziehen ergänzen.\n\nMP4-Filme mit Kapiteln können verarbeitet werden, und eine Clean-Spur kann aus 8-Kanal-Audio-Layouts erzeugt werden, die der AAC-Encoder bisher abgelehnt hat. Die Originaltonspur wird weiterhin unverändert kopiert.\n\n[Versionshinweise zu Vulgarr 2.8.1](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)',
-    pl_PL:
-      'Gdy Vulgarr doda ścieżkę dźwiękową Clean, obok filmu lub odcinka zapisywany jest ocenzurowany plik napisów. Istniejące tytuły można uzupełnić przez Uzupełnij napisy Clean.\n\nMożna przetwarzać filmy MP4 z rozdziałami i utworzyć ścieżkę Clean z układów dźwięku 8-kanałowego, które koder AAC wcześniej odrzucał. Oryginalna ścieżka dźwiękowa nadal jest kopiowana bez zmian.\n\n[Informacje o wydaniu Vulgarr 2.8.1](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)',
-    fr_FR:
-      'Après que Vulgarr a ajouté une piste audio Clean, un fichier de sous-titres censuré correspondant est écrit à côté du film ou de l’épisode. Les titres existants peuvent être complétés avec Compléter les sous-titres Clean.\n\nLes films MP4 avec chapitres peuvent être traités, et une piste Clean peut être créée à partir de dispositions audio 8 canaux que l’encodeur AAC refusait. La piste audio d’origine est toujours copiée sans modification.\n\n[Notes de version de Vulgarr 2.8.1](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)',
+    en_US: `- The original of each file the audio filter changes is now kept for the full number of days set in Vulgarr. Originals of older files used to be deleted within the hour.
+- Jellyfin is now chosen in Connect Apps. If you had entered its address and API key under Clean Subtitles, choose it there again.
+- The web interface no longer loads anything from other websites, and works without internet access.
+- The video filter can process MP4 files with chapters.
+- Clean subtitle files always use the track title and language set in Vulgarr.
+
+[Vulgarr 2.8.1 release notes](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)`,
+    es_ES: `- El original de cada archivo que modifica el filtro de audio se conserva ahora todos los días configurados en Vulgarr. Los originales de archivos antiguos se eliminaban en menos de una hora.
+- Jellyfin se elige ahora en Conectar aplicaciones. Si había introducido su dirección y su clave API en Subtítulos Clean, selecciónelo de nuevo allí.
+- La interfaz web ya no carga nada de otros sitios web y funciona sin acceso a internet.
+- El filtro de vídeo puede procesar archivos MP4 con capítulos.
+- Los archivos de subtítulos Clean usan siempre el título y el idioma de pista configurados en Vulgarr.
+
+[Notas de la versión de Vulgarr 2.8.1](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)`,
+    de_DE: `- Das Original jeder Datei, die der Audiofilter ändert, bleibt jetzt so viele Tage erhalten, wie in Vulgarr eingestellt ist. Originale älterer Dateien wurden bisher binnen einer Stunde gelöscht.
+- Jellyfin wird jetzt unter Apps verbinden ausgewählt. Hatten Sie Adresse und API-Schlüssel unter Clean-Untertitel eingetragen, wählen Sie es dort erneut aus.
+- Die Weboberfläche lädt nichts mehr von anderen Websites und funktioniert ohne Internetzugang.
+- Der Videofilter kann MP4-Dateien mit Kapiteln verarbeiten.
+- Clean-Untertiteldateien verwenden immer den in Vulgarr eingestellten Spurtitel und die dort eingestellte Sprache.
+
+[Versionshinweise zu Vulgarr 2.8.1](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)`,
+    pl_PL: `- Oryginał każdego pliku zmienionego przez filtr dźwięku jest teraz przechowywany przez pełną liczbę dni ustawioną w Vulgarr. Oryginały starszych plików były dotąd usuwane w ciągu godziny.
+- Jellyfin wybiera się teraz w Połącz aplikacje. Jeśli jego adres i klucz API były wpisane w Napisy Clean, wybierz go tam ponownie.
+- Interfejs WWW nie wczytuje już niczego z innych stron i działa bez dostępu do internetu.
+- Filtr obrazu może przetwarzać pliki MP4 z rozdziałami.
+- Pliki napisów Clean zawsze używają tytułu i języka ścieżki ustawionych w Vulgarr.
+
+[Informacje o wydaniu Vulgarr 2.8.1](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)`,
+    fr_FR: `- L’original de chaque fichier modifié par le filtre audio est désormais conservé pendant tout le nombre de jours réglé dans Vulgarr. Les originaux de fichiers anciens étaient supprimés dans l’heure.
+- Jellyfin se choisit désormais dans Connecter les applications. Si vous aviez saisi son adresse et sa clé API dans Sous-titres Clean, sélectionnez-le à nouveau à cet endroit.
+- L’interface web ne charge plus rien depuis d’autres sites et fonctionne sans accès à internet.
+- Le filtre vidéo peut traiter les fichiers MP4 avec chapitres.
+- Les fichiers de sous-titres Clean utilisent toujours le titre et la langue de piste réglés dans Vulgarr.
+
+[Notes de version de Vulgarr 2.8.1](https://github.com/dpresti/vulgarr/releases/tag/v2.8.1)`,
   },
   migrations: {
     up: async ({ effects }) => {},

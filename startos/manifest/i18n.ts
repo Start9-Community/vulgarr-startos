@@ -62,6 +62,19 @@ export const bazarrDescription = {
     'Optionnel. Récupère les sous-titres des titres qui n’en ont pas. À sélectionner dans Connecter les applications.',
 }
 
+export const jellyfinDescription = {
+  en_US:
+    'Optional. Rescans its library when Vulgarr writes a Clean subtitle file. Selected in Connect Apps.',
+  es_ES:
+    'Opcional. Vuelve a explorar su biblioteca cuando Vulgarr escribe un archivo de subtítulos Clean. Se selecciona en Conectar aplicaciones.',
+  de_DE:
+    'Optional. Durchsucht seine Bibliothek neu, wenn Vulgarr eine Clean-Untertiteldatei schreibt. Auswahl unter Apps verbinden.',
+  pl_PL:
+    'Opcjonalne. Ponownie skanuje swoją bibliotekę, gdy Vulgarr zapisze plik napisów Clean. Wybierane w Połącz aplikacje.',
+  fr_FR:
+    'Optionnel. Relance l’analyse de sa bibliothèque quand Vulgarr écrit un fichier de sous-titres Clean. À sélectionner dans Connecter les applications.',
+}
+
 export const filebrowserDescription = {
   en_US:
     'Optional. Lets Vulgarr work on movies and shows kept in FileBrowser Quantum. Selected in Media Storage.',

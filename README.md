@@ -9,10 +9,7 @@
 > documentation is accurate and fully applicable — see the Documentation section of
 > `instructions.md` for links.
 
-[Vulgarr](https://github.com/dpresti/vulgarr) is a self-hosted profanity and nudity filter for a Plex or Jellyfin library. Its audio filter adds a second audio track with the words on a configurable list muted, and its video filter writes a separate copy with nudity and explicit scenes blurred. This package turns on Vulgarr's sign-in, connects it to Radarr and Sonarr on the same server with the API keys they publish, mounts media at the same paths they use, and carries five patches: one gives the muted track its own language, so that a media player can pick it per user, and four fix upstream bugs that can lose a file or fail a job.
-
-- **Upstream repo:** <https://github.com/dpresti/vulgarr>
-- **Wrapper repo:** <https://github.com/jakemparker/vulgarr-startos>
+[Vulgarr](https://github.com/dpresti/vulgarr) is a self-hosted profanity and nudity filter for a Plex or Jellyfin library. Its audio filter adds a second audio track with the words on a configurable list muted, and its video filter writes a separate copy with nudity and explicit scenes blurred. This package turns on Vulgarr's sign-in, connects it to Radarr and Sonarr on the same server with the API keys they publish, mounts media at the same paths they use, writes a censored subtitle file beside each title that gets a muted track, and patches Vulgarr itself.
 
 ---
 
@@ -35,7 +32,7 @@
 
 ## Image and Container Runtime
 
-The upstream image with the files in `patches/` applied to its Python source, plus the StartOS setup script and the clean-subtitle watcher, run through its own entrypoint.
+The upstream image with the files in `patches/` applied, two web assets, the StartOS setup script and the clean-subtitle watcher added, run through its own entrypoint. The `configure` oneshot runs it as root, which hands `/data` to uid 1000; the server runs it as uid 1000, so a stop reaches Vulgarr directly and it can finish swapping a file in.
 
 | Property      | Value                                                                |
 | ------------- | -------------------------------------------------------------------- |
@@ -50,19 +47,29 @@ The upstream image with the files in `patches/` applied to its Python source, pl
 | `SPF_CLEAN_TRACK_LANGUAGE`        | `vol`  | First-run value of Vulgarr's **Clean track language tag** setting (Volapük)            |
 | `SPF_CLEAN_TRACK_LANGUAGE_FORCED` | `true` | Added by the patch: use that setting even when the original audio track has a language |
 
-| Subcontainer  | Purpose                                                                 |
-| ------------- | ----------------------------------------------------------------------- |
-| `vulgarr-sub` | The `configure` oneshot, the `primary` daemon and the `clean-subs` watcher — `attach` to this one |
-| `word-list`   | Short-lived; the Word List action                                       |
-| `clean-subs-backfill` | Short-lived; the Backfill Clean Subtitles action                  |
+| Subcontainer              | Purpose                                                                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `vulgarr-sub`             | The `configure` oneshot, the `primary` daemon and, while Clean subtitles are on, the `clean-subs` watcher; `attach` to this one |
+| `word-list`               | Short-lived; the Word List action                                                                                               |
+| `rebuild-clean-subtitles` | Short-lived; the Rebuild Clean Subtitles action                                                                                 |
 
 Vulgarr runs as uid 1000, the uid Radarr, Sonarr and the file managers use for media.
 
-**The patches.** Upstream labels the muted track with the language of the track it was made from, whatever the setting says, so both tracks of an English title are English and no player can tell them apart by language. `patches/0001-clean-track-language.patch` makes the setting win. Without the variable, behaviour is upstream's. `patches/0002-swap-survives-shutdown.patch` stops a file from going missing when Vulgarr is stopped while it swaps the new file in. `patches/0003-speech-check-progress-race.patch` stops the speech check from failing a job as it finishes. `patches/0004-mp4-chapter-track.patch` lets an MP4 with chapters finish processing. `patches/0005-aac-unsupported-layout.patch` lets the Clean track be made from 8-channel layouts the AAC encoder rejects, including the Atmos bed `FL+FR+FC+LFE+SL+SR+TFL+TFR`.
+Each file in `patches/` states at its top the upstream behaviour it changes and when to retire it:
+
+| Patch                                  | Effect                                                                                       |
+| -------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `0001-clean-track-language`            | The **Clean track language tag** setting wins over the original track's language             |
+| `0002-swap-survives-shutdown`          | Stopping Vulgarr while it swaps a new file in never leaves the file missing                  |
+| `0003-speech-check-progress-race`      | A job does not fail as its speech check finishes                                             |
+| `0004-mp4-chapter-track`               | An MP4 with chapters or a timecode track can be processed                                   |
+| `0005-aac-unsupported-layout`          | The Clean track can be made from channel layouts the AAC encoder rejects, such as Atmos beds |
+| `0006-backup-retention-starts-at-swap` | Kept originals are deleted by their age since the swap, not by the file's own date           |
+| `0007-serve-web-assets-locally`        | htmx and the icon font are served by Vulgarr instead of unpkg.com and cdn.jsdelivr.net       |
 
 ## Volume and Data Layout
 
-Two volumes of its own, plus a read-write mount of each file manager the user selects, every shared volume granted to it, and a read-only mount of the `public` volume of Radarr and Sonarr while connected and installed.
+Two volumes of its own, plus a read-write mount of each file manager the user selects, every shared volume granted to it, and a read-only mount of the `public` volume of Radarr, Sonarr and Jellyfin while connected and installed.
 
 | Volume                | Mount Point           | Purpose                                                                               |
 | --------------------- | --------------------- | ------------------------------------------------------------------------------------- |
@@ -73,6 +80,7 @@ Two volumes of its own, plus a read-write mount of each file manager the user se
 | shared volumes        | `/mnt/volumes/<name>` | Media; every shared volume granted to Vulgarr                                         |
 | `radarr` `public`     | `/mnt/radarr`         | Read-only, while connected; Radarr's API key, `api-key`                               |
 | `sonarr` `public`     | `/mnt/sonarr`         | Read-only, while connected; Sonarr's API key, `api-key`                               |
+| `jellyfin` `public`   | `/mnt/jellyfin`       | Read-only, while connected; Jellyfin's API key, `api-key`                             |
 
 **The media mount points are a contract with Radarr, Sonarr and Jellyfin.** They mount the same volumes at the same paths, so a file path Radarr reports is the path Vulgarr opens.
 
@@ -86,18 +94,14 @@ One model. Vulgarr keeps its own settings in its database, which the package wri
 | ------------ | ------ | ----------------------- | ------------------------- |
 | `store.json` | JSON   | Yes — `FileHelper.json` | Install init, the actions |
 
-| `store.json` key    | Set by             | Notes                                              |
-| ------------------- | ------------------ | -------------------------------------------------- |
-| `adminPasswordHash` | Set Admin Password | Salted PBKDF2, Vulgarr's format; no plaintext kept |
-| `webhookToken`      | Install            | Random                                             |
-| `mediaSources`      | Media Storage      | Zero or more of `filebrowser` and `nextexplorer`   |
-| `connectedApps`     | Connect Apps       | Zero or more of `radarr`, `sonarr` and `bazarr`    |
-| `cleanSubsEnabled`  | Clean Subtitles    | Default on; writes a censored `.srt` after a Clean track |
-| `cleanSubsTitle`    | Clean Subtitles    | Optional filename title; blank uses Vulgarr's Clean track title |
-| `cleanSubsLanguage` | Clean Subtitles    | Optional filename language; blank uses Vulgarr's Clean track language |
-| `cleanSubsCensorStyle` | Clean Subtitles | `length`, `asterisks` or `muted` |
-| `jellyfinUrl`       | Clean Subtitles    | Optional Jellyfin address for a library refresh |
-| `jellyfinApiKey`    | Clean Subtitles    | Optional Jellyfin API key |
+| `store.json` key       | Set by             | Notes                                                       |
+| ---------------------- | ------------------ | ----------------------------------------------------------- |
+| `adminPasswordHash`    | Set Admin Password | Salted PBKDF2, Vulgarr's format; no plaintext kept          |
+| `webhookToken`         | Install            | Random                                                      |
+| `mediaSources`         | Media Storage      | Zero or more of `filebrowser` and `nextexplorer`            |
+| `connectedApps`        | Connect Apps       | Zero or more of `radarr`, `sonarr`, `bazarr` and `jellyfin` |
+| `cleanSubsEnabled`     | Clean Subtitles    | Default on; writes a censored `.srt` after a Clean track    |
+| `cleanSubsCensorStyle` | Clean Subtitles    | `length`, `asterisks` or `muted`                            |
 
 Before every start, the `configure` oneshot runs `image/startos_setup.py`, which writes these of Vulgarr's settings through Vulgarr's own code:
 
@@ -115,17 +119,18 @@ Before every start, the `configure` oneshot runs `image/startos_setup.py`, which
 
 ## Dependencies
 
-Five, all optional.
+Six, all optional.
 
 | Dependency     | Kind                              | Declared while            |
 | -------------- | --------------------------------- | ------------------------- |
 | `radarr`       | `running`, health check `primary` | Selected in Connect Apps  |
 | `sonarr`       | `running`, health check `primary` | Selected in Connect Apps  |
 | `bazarr`       | `running`, health check `primary` | Selected in Connect Apps  |
+| `jellyfin`     | `exists`                          | Selected in Connect Apps  |
 | `filebrowser`  | `exists`                          | Selected in Media Storage |
 | `nextexplorer` | `exists`                          | Selected in Media Storage |
 
-Addresses are resolved with `getBridgeAddress`, and Radarr's and Sonarr's API keys are read from `/mnt/<app>/api-key` and watched, so a change to either restarts Vulgarr with the new values. Bazarr publishes no API key; the user enters it in Vulgarr's settings. While a selected app or file manager is uninstalled, Vulgarr mounts nothing of it and starts anyway.
+Addresses are resolved with `getBridgeAddress`, and the API keys Radarr, Sonarr and Jellyfin publish are read from `/mnt/<app>/api-key` and watched, so a change to either restarts Vulgarr with the new values. Jellyfin's are used only by the clean-subtitle watcher, to ask for a library scan after it writes a file. Bazarr publishes no API key; the user enters it in Vulgarr's settings. While a selected app or file manager is uninstalled, Vulgarr mounts nothing of it and starts anyway.
 
 ## Network Access and Interfaces
 
@@ -137,7 +142,7 @@ One HTTP interface, serving the web UI and the webhooks.
 
 The UI uses HTTP Basic sign-in. `/webhooks` is exempt and requires the webhook token in the URL instead.
 
-Vulgarr connects out to download speech models from Hugging Face and PyTorch when a feature first needs them, and to the optional services the user configures in its settings. Speech is processed on the server.
+Vulgarr connects out to download speech models from Hugging Face and PyTorch when a feature first needs them, and to the optional services the user configures in its settings: DoesTheDogDie, which receives titles, and Claude Vision, which receives still frames of candidate scenes. Speech and scene detection run on the server. The user's browser loads poster images from the addresses Radarr and Sonarr report.
 
 ## Installation and First-Run Flow
 
@@ -147,7 +152,7 @@ Changing the mute precision before the first sync matters: Vulgarr applies its d
 
 ## Actions
 
-Seven actions. Backfill Clean Subtitles needs Vulgarr running. A restart interrupts a title being processed.
+Seven actions. A restart interrupts a title being processed.
 
 ### Set Admin Password / Reset Admin Password
 
@@ -167,7 +172,7 @@ Seven actions. Backfill Clean Subtitles needs Vulgarr running. A restart interru
 
 ### Connect Apps
 
-- **When:** at setup, and whenever you add or drop Radarr, Sonarr or Bazarr.
+- **When:** at setup, and whenever you add or drop Radarr, Sonarr, Bazarr or Jellyfin.
 - **What it changes:** `connectedApps` in `store.json`, which declares the dependencies and fills in or clears the connections.
 - **Cost:** a restart.
 - **Repeat safety:** safe. Titles already synced stay in Vulgarr.
@@ -182,20 +187,19 @@ Seven actions. Backfill Clean Subtitles needs Vulgarr running. A restart interru
 
 ### Clean Subtitles
 
-- **When:** to turn sidecar generation off, rename the files, change how words are masked, or point at Jellyfin.
-- **What it changes:** the clean-subtitle keys in `store.json`.
+- **When:** to turn the subtitle files off, or change how words are hidden.
+- **What it changes:** `cleanSubsEnabled` and `cleanSubsCensorStyle` in `store.json`. Files already written are left as they are.
 - **Cost:** a restart.
 - **Repeat safety:** safe.
-- **Defaults:** on; filename from Vulgarr's **Clean** title and **vol** language (`<video>.Clean.vol.srt`); asterisks matching each letter.
 
-The watcher polls `/data/app.db` read-only. Titles already processed when the watcher first starts are left alone until they are processed again or **Backfill Clean Subtitles** runs. Reprocessing a title regenerates its sidecar.
+The watcher reads `/data/app.db` read-only every few seconds and writes `<video>.<Clean track title>.<Clean track language>.srt` when a title finishes processing, from the same subtitles Vulgarr matched. A deleted file is written again. A title with no text subtitles is tried once per processing; a failed read or write is tried again every ten minutes and whenever Vulgarr starts. Titles processed before the watcher first ran are left alone until they are processed again or the next action runs. Its state is in `/data/clean_subs`.
 
-### Backfill Clean Subtitles
+### Rebuild Clean Subtitles
 
-- **When:** after upgrading, to write sidecars for titles that already have a Clean track.
-- **What it changes:** Clean subtitle files next to those titles. Existing sidecars are replaced.
+- **When:** to write the files for titles that lack them, or after changing the word list or the censoring style.
+- **What it changes:** the Clean subtitle file next to every title with a Clean track. The audio is left alone, so after a word list change the two differ until the title is processed again.
 - **Cost:** seconds to minutes, depending on library size; no restart.
-- **Repeat safety:** safe, but hand-edited sidecars are overwritten.
+- **Repeat safety:** safe, but files edited by hand are overwritten.
 
 ### Show Webhook Addresses
 
@@ -211,14 +215,13 @@ The watcher polls `/data/app.db` read-only. Titles already processed when the wa
 | ------------------ | ----------------------------------------------------- | --------- | ---------------------------------------------------- |
 | Set Admin Password | No password in `store.json`                           | critical  | Running the action                                   |
 | Media Storage      | No file manager selected and no shared volume granted | critical  | Selecting a file manager or granting a shared volume |
-| Connect Apps       | No app selected                                       | important | Running the action                                   |
+| Connect Apps       | Neither Radarr nor Sonarr selected                    | important | Selecting either one                                 |
 
 ## Health Checks
 
 | Check          | Probes                                                                                      | Failure means                                                  |
 | -------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | Web Interface  | `GET /static/favicon.svg` on port 8000                                                      | Vulgarr is starting or has crashed                             |
-| Clean Subtitles | The watcher's heartbeat file under `/data/clean_subs`                                      | The sidecar watcher is not running                             |
 | Shared Volumes | Whether each granted shared volume is mounted read-write; present only while one is granted | A granted volume is offline or read-only; the message names it |
 
 ## Backups and Restore
@@ -229,11 +232,11 @@ Media files are backed up with the storage that holds them. A restore brings bac
 
 ## Limitations and Differences
 
-1. **x86_64 only.** Upstream publishes no ARM image.
+1. **x86_64 only.** Upstream publishes no ARM image, so StartOS does not offer the package on ARM servers.
 2. **Sign-in returns on every start.** It can be turned off in Vulgarr's settings, but only until the next restart. Single sign-on set up there is left alone.
 3. **The Radarr and Sonarr connections, Bazarr's address and the webhook token are managed.** They are reset on every start.
 4. **Basic sign-in does not protect against cross-site requests**, as upstream documents. Don't expose the interface to the public internet.
-5. **Kept originals are not reachable from outside the container.** They are deleted after the number of days set in Vulgarr.
+5. **Kept originals have no restore button.** They are files under `/data/backups`, reachable only with `start-cli package attach vulgarr -n vulgarr-sub`, and are deleted the number of days set in Vulgarr after the swap.
 6. **The Clean track is labelled Volapük by default**, instead of with the original track's language, so that a player can select it by language. **Clean track language tag** in Vulgarr's settings changes the label for titles processed afterwards.
 7. **Clean subtitles are a sidecar file**, not a track muxed into the video. Players pick them up as external subtitles after a library scan.
 
@@ -245,7 +248,7 @@ Media files are backed up with the storage that holds them. A restore brings bac
 package_id: 'vulgarr'
 image: 'ghcr.io/dpresti/vulgarr (rebuilt with patches/)'
 architectures: [x86_64]
-subcontainers: [vulgarr-sub, word-list, clean-subs-backfill]
+subcontainers: [vulgarr-sub, word-list, rebuild-clean-subtitles]
 volumes:
   main: '/data'
   startos: 'store.json (not mounted)'
@@ -254,6 +257,7 @@ dependency_mounts:
   nextexplorer: '/mnt/nextexplorer (read-write)'
   radarr: '/mnt/radarr (public, read-only)'
   sonarr: '/mnt/sonarr (public, read-only)'
+  jellyfin: '/mnt/jellyfin (public, read-only)'
 shared_volumes: '/mnt/volumes/<name>, every granted one, read-write or read-only as granted'
 file_models: [store.json]
 startos_managed_env_vars:
@@ -267,6 +271,7 @@ dependencies:
   - { id: radarr, kind: running, optional: true }
   - { id: sonarr, kind: running, optional: true }
   - { id: bazarr, kind: running, optional: true }
+  - { id: jellyfin, kind: exists, optional: true }
   - { id: filebrowser, kind: exists, optional: true }
   - { id: nextexplorer, kind: exists, optional: true }
 interfaces:
@@ -278,12 +283,12 @@ actions:
     connect-apps,
     word-list,
     clean-subtitles,
-    backfill-clean-subtitles,
+    rebuild-clean-subtitles,
     webhook-addresses,
   ]
 tasks:
   - { action: set-admin-password, severity: critical }
   - { action: media-storage, severity: critical }
   - { action: connect-apps, severity: important }
-health_checks: [primary, clean-subs, shared-volumes]
+health_checks: [primary, shared-volumes]
 ```
